@@ -1,5 +1,5 @@
 {
-  "spider": "./wmz/261127.jar;md5;172de8105a9742dfc8f30631f203cd6f",
+  "spider": "./jar/spider.jar;md5;172de8105a9742dfc8f30631f203cd6f",
   "wallpaper": "http://127.0.0.1:9978/proxy?do=wallpaper",
   "logo": "https://pic7.fukit.cn/autoupload/gE6Y0Af2tjXBCNig6CtNDI12_FRYNb81z6UPhMWD8iI/20251224/dJkT/1080X1080/logo.jpg/webp",
   "danmaku": "http://127.0.0.1:9978/proxy?do=danmaku&name={name}&episode={episode}",
@@ -107,15 +107,7 @@
       "filterable": 1,
       "playerType": 2,
       "ext": "http://39.105.18.5:5565/api.php/app/"
-    },
-	{
-	  "key":"创享采集",
-	  "name":"创享",
-	  "type":1,
-	  "api":"https://ys.cxkjg.cn/api/provide/vod/",
-	  "searchable":1,
-	  "quickSearch":1
-	}, 
+    }, 
     {
       "key": "独播影视",
       "name": "独播",
@@ -306,19 +298,20 @@
       "api": "./py/X影视.py"
     },
 	{
-	  "key":"鲸鱼资源",
-	  "name":"鲸鱼",
-	  "type":1,
-	  "api":"https://jyzyapi.com/provide/vod/from/jinyingm3u8/at/json",
-	  "searchable":1
-	},
-	{
 	  "key":"优质资源",
 	  "name":"优质",
 	  "type":1,
 	  "api":"https://api.yyzy-tv.vip/inc/apijson.php",
 	  "searchable":1
 	},
+	{
+	  "key":"创享采集",
+	  "name":"创享",
+	  "type":1,
+	  "api":"https://ys.cxkjg.cn/api/provide/vod/",
+	  "searchable":1,
+	  "quickSearch":1
+	},	  
     {
       "key": "天堂",
       "name": "天堂",
@@ -392,17 +385,7 @@
         "type": "rect",
         "ratio": 1.597
       }
-    },
-    {
-      "key": "ixcyy",
-      "name": "澜星",
-      "type": 3,
-      "api": "csp_Ixcyy",
-      "searchable": 1,
-      "quickSearch": 1,
-      "filterable": 1,
-      "ext": "https://www.ixcyy.tv"
-    },
+    },    
     {
       "key": "看看鸭",
       "name": "看鸭",
@@ -419,13 +402,39 @@
       "filterable": 0
     },
     {
+      "key": "ixcyy",
+      "name": "澜星",
+      "type": 3,
+      "api": "csp_Ixcyy",
+	  "jar": "./wmz/wmz.jar",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 1,
+      "ext": "https://www.ixcyy.tv"
+    },	  
+    {
       "key": "北斗",
       "name": "北斗",
       "api": "csp_Bdjmcc",
+	  "jar": "./wmz/wmz.jar",
       "type": 3,
       "searchable": 0,
       "quickSearch": 0,
       "filterable": 1
+    },
+    {
+      "key": "xgyk",
+      "name": "星光",
+      "type": 3,
+      "api": "csp_XingGuang",
+	  "jar": "./wmz/wmz.jar",
+      "searchable": 1,
+      "quickSearch": 1,
+      "ext": {
+        "site": [
+          "https://xkykmovie.com"
+        ]
+      }
     },	  
     {
       "key": "hdmoli",
@@ -434,51 +443,6 @@
       "api": "csp_HDMoli",
       "searchable": 1,
       "quickSearch": 1
-    },
-    {
-      "key": "xgyk",
-      "name": "星光",
-      "type": 3,
-      "api": "csp_XingGuang",
-      "searchable": 1,
-      "quickSearch": 1,
-      "ext": {
-        "site": [
-          "https://xkykmovie.com"
-        ]
-      }
-    },
-    {
-      "key": "qiwei",
-      "name": "七味",
-      "type": 3,
-      "api": "csp_Qiwei",
-      "searchable": 0,
-      "changeable": 0,
-      "timeout": 60,
-      "ext": {
-        "site": [
-          "https://www.qwmkv.com",
-          "https://www.qwnull.com",
-          "https://www.qwfilm.com",
-          "https://www.qnmp4.com",
-          "https://www.qn63.com"
-        ]
-      }
-    },
-    {
-      "key": "pomo",
-      "name": "Pomo",
-      "type": 3,
-      "api": "csp_Pomo",
-      "searchable": 1,
-      "quickSearch": 1,
-      "filterable": 0,
-      "ext": {
-        "site": [
-          "https://pomo.mom"
-        ]
-      }
     },	  
     {
       "key": "盘搜",
@@ -512,6 +476,7 @@
       "name": "音海",
       "type": 3,
       "api": "csp_Yinhai",
+	  "jar": "./wmz/wmz.jar",
       "searchable": 1,
       "quickSearch": 0,
       "filterable": 0,
@@ -522,6 +487,7 @@
       "name": "聚合",
       "type": 3,
       "api": "csp_JuheSo",
+	  "jar": "./wmz/wmz.jar",
       "searchable": 1,
       "quickSearch": 0,
       "filterable": 0,
