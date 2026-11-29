@@ -30,10 +30,11 @@ jobs:
         run: python3 -m pip install --break-system-packages demjson3 pycryptodome requests
 
       # ---------------- 源二：wmz（"YmFzZTY0**" + base64(JSON) 格式） -> wmz/ ----------------
-      # 故意放在 sun.json 之前跑：build_local.py 下载 spider 失败时会去 ../jar/spider.jar 兜底，
-      # 先跑 wmz 时 jar/ 里还没有别的 jar，不会把 xiaosa 的 jar 误当成 wmz 的。
+      # wmz 的 jar 由本步骤自己用 curl 下载并按源声明的 md5 校验，不再依赖 build_local 的兜底逻辑。
       - name: Decrypt wmz and build wmz files
         working-directory: tools
+        env:
+          WMZ_PROXY: ${{ vars.WMZ_PROXY }}
         run: |
           set -e
           curl -fsSL --retry 3 --retry-delay 2 "https://8815.kstore.vip/tvbox/wmz" -o wmz.enc
@@ -53,68 +54,59 @@ jobs:
             exit 1
           fi
           python3 build_local.py wmz.json output_wmz
-          # 校验并改名：build_local.py 下载 spider 失败时会拿 ../xiaosa/spider.jar、
-          # ../jar/spider.jar 兜底，那样 wmz.jar 就变成 xiaosa 的 jar 了（md5 也会被改写成它的）。
-          # 所以这里用 wmz 源自己声明的 md5 校验，不对就自己重新下一份；
-          # 实在下不下来就丢弃本地 jar，让 api.json 保持远程地址，绝不塞错 jar。
+          # ---- 自己下 wmz 的 jar，不依赖 build_local ----
+          # build_local.py 下 spider 只有 timeout=30、只试一次，跨境拉 2 MB 经常超时；
+          # 一超时它就拿 ../xiaosa/spider.jar 兜底，于是 wmz.jar 变成 xiaosa 的那份。
+          # 这里直接丢掉它的结果，用 curl 自己下（300 秒 + 3 次重试），再用源里声明的 md5 校验。
+          rm -f output_wmz/spider.jar wmz.download
+          WMZ_URL=$(python3 -c "import json;print(json.load(open('wmz.json', encoding='utf-8'))['spider'].split(';')[0])")
+          WMZ_MD5=$(python3 -c "import json;print(json.load(open('wmz.json', encoding='utf-8'))['spider'].split(';')[-1])")
+          echo "wmz jar url: $WMZ_URL"
+          echo "wmz jar md5: $WMZ_MD5"
+          try_get() {
+            echo "  尝试下载: $1"
+            curl -fsSL -4 \
+              -A "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36" \
+              --max-time 300 --retry 3 --retry-delay 5 --retry-all-errors \
+              -o wmz.download "$1" \
+              && [ "$(md5sum wmz.download | cut -d' ' -f1)" = "$WMZ_MD5" ]
+          }
+          got=0
+          if try_get "$WMZ_URL"; then got=1; fi
+          # 可选：在仓库 Settings -> Variables 建 WMZ_PROXY（自己的 Cloudflare Worker，
+          # 代码就是本仓库 tools/cf-proxy-worker.js），值形如 https://xxx.workers.dev/?q=
+          if [ "$got" = 0 ] && [ -n "${WMZ_PROXY:-}" ]; then
+            if try_get "${WMZ_PROXY}${WMZ_URL}"; then got=1; fi
+          fi
+          if [ "$got" = 1 ]; then
+            mv -f wmz.download output_wmz/wmz.jar
+            echo "✓ 已拿到 wmz 自己的 jar（md5 校验通过）"
+          else
+            rm -f wmz.download output_wmz/wmz.jar
+            echo "::warning::wmz 的 jar 没下到（直连和代理都没拿到正确 md5）"
+          fi
+          # 按结果改写 api.json 的 spider：有本地 jar 就指过去，没有就保留远程地址
           python3 - <<'PY'
-          import hashlib, json, os, re, ssl, urllib.request
+          import json, os, re
 
           src = json.load(open("wmz.json", encoding="utf-8"))
           spider = src.get("spider", "")
           url, sep, want = spider.partition(";md5;")
-          want = want if sep else ""
-
-          def md5_of(path):
-              h = hashlib.md5()
-              with open(path, "rb") as f:
-                  for chunk in iter(lambda: f.read(1 << 20), b""):
-                      h.update(chunk)
-              return h.hexdigest()
-
-          jar, ok = "output_wmz/spider.jar", False
-          if os.path.exists(jar):
-              got = md5_of(jar)
-              if want and got == want:
-                  os.replace(jar, "output_wmz/wmz.jar")
-                  ok = True
-                  print("✓ 采用 build_local 下载的 jar，md5=%s" % got)
-              else:
-                  os.remove(jar)
-                  print("· build_local 的 jar md5=%s 与源声明 %s 不一致（兜底拷贝），丢弃并自己重下" % (got, want))
-
-          if not ok:
-              try:
-                  req = urllib.request.Request(url, headers={"User-Agent": "okhttp/3.12.0"})
-                  with urllib.request.urlopen(req, timeout=180, context=ssl.create_default_context()) as r:
-                      data = r.read()
-                  got = hashlib.md5(data).hexdigest()
-                  if got == want:
-                      with open("output_wmz/wmz.jar", "wb") as f:
-                          f.write(data)
-                      ok = True
-                      print("✓ 重新下载成功，md5=%s，%d 字节" % (got, len(data)))
-                  else:
-                      print("::warning::重新下载的 jar md5=%s 与声明 %s 不一致" % (got, want))
-              except Exception as e:
-                  print("::warning::重新下载 spider 失败: %s" % e)
-
+          ok = os.path.exists("output_wmz/wmz.jar") and bool(want)
           value = ("./wmz.jar;md5;" + want) if ok else spider
-          if os.path.exists("output_wmz/api.json"):
-              with open("output_wmz/api.json", encoding="utf-8") as f:
-                  text = f.read()
-              new, n = re.subn(r'("spider"\s*:\s*")(?:[^"\\]|\\.)*"', lambda m: m.group(1) + value + '"', text, count=1)
-              if n:
-                  with open("output_wmz/api.json", "w", encoding="utf-8") as f:
-                      f.write(new)
-                  print("✓ api.json spider =", value)
-              else:
-                  print("::warning::api.json 里没找到 spider 字段")
+
+          with open("output_wmz/api.json", encoding="utf-8") as f:
+              text = f.read()
+          new, n = re.subn(r'("spider"\s*:\s*")(?:[^"\\]|\\.)*"', lambda m: m.group(1) + value + '"', text, count=1)
+          if n:
+              with open("output_wmz/api.json", "w", encoding="utf-8") as f:
+                  f.write(new)
+              print("✓ api.json spider =", value)
           else:
-              print("::warning::output_wmz/api.json 不存在")
+              print("::warning::api.json 里没找到 spider 字段")
 
           if not ok:
-              print("::warning::wmz 这次没有本地 jar，api.json 的 spider 保持远程地址（客户端仍可用）")
+              print("::warning::wmz 这次没有本地 jar，spider 保持远程地址（客户端仍可用）")
           PY
           mkdir -p ../wmz
           cp -a output_wmz/. ../wmz/
