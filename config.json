@@ -389,44 +389,7 @@
       "name": "搜剧",
       "api": "./py/搜剧AI.py",
       "type": 3,
-      "searchable": 1,
-      "quickSearch": 1,
-      "filterable": 0
-    },
-    {
-      "key": "ixcyy",
-      "name": "澜星",
-      "type": 3,
-      "api": "csp_Ixcyy",
-	  "jar": "./wmz/wmz.jar",
-      "searchable": 1,
-      "quickSearch": 1,
-      "filterable": 1,
-      "ext": "https://www.ixcyy.tv"
-    },	  
-    {
-      "key": "北斗",
-      "name": "北斗",
-      "api": "csp_Bdjmcc",
-	  "jar": "./wmz/wmz.jar",
-      "type": 3,
-      "searchable": 0,
-      "quickSearch": 0,
-      "filterable": 1
-    },
-    {
-      "key": "xgyk",
-      "name": "星光",
-      "type": 3,
-      "api": "csp_XingGuang",
-	  "jar": "./wmz/wmz.jar",
-      "searchable": 1,
-      "quickSearch": 1,
-      "ext": {
-        "site": [
-          "https://xkykmovie.com"
-        ]
-      }
+      "searchable": 1
     },	  
     {
       "key": "hdmoli",
@@ -462,28 +425,6 @@
       "type": 3,
       "timeout": 60,
       "api": "csp_QuPanSo"
-    },
-    {
-      "key": "音海",
-      "name": "音海",
-      "type": 3,
-      "api": "csp_Yinhai",
-	  "jar": "./wmz/wmz.jar",
-      "searchable": 1,
-      "quickSearch": 0,
-      "filterable": 0,
-      "timeout": 60
-    },
-    {
-      "key": "聚合",
-      "name": "聚合",
-      "type": 3,
-      "api": "csp_JuheSo",
-	  "jar": "./wmz/wmz.jar",
-      "searchable": 1,
-      "quickSearch": 0,
-      "filterable": 0,
-      "timeout": 60
     },	  
     {
       "key": "酷我音乐",
