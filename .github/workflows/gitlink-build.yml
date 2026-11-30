@@ -1,0 +1,39 @@
+name: Build xiaosa -> GitLink
+
+# 构建在 GitHub 上跑，跑完把结果 commit/push 到 GitLink 的 xiaowu1973/test。
+# 用法：
+#   1. 把本文件放到 GitHub 仓库的 .github/workflows/gitlink-build.yml
+#   2. 在 GitHub 仓库 Settings -> Secrets and variables -> Actions 里加一个 Secret：
+#        GITLINK_TOKEN = 你在 GitLink 生成的私人令牌（需要仓库读写权限）
+#   3. 手动跑一次（Actions -> Build xiaosa -> GitLink -> Run workflow）
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "20 5 * * *"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Clone GitLink repo
+        env:
+          GITLINK_TOKEN: ${{ secrets.GITLINK_TOKEN }}
+        run: |
+          set -e
+          git clone "https://xiaowu1973:${GITLINK_TOKEN}@gitlink.org.cn/xiaowu1973/test.git" gl
+          echo "已克隆 GitLink 仓库，当前分支：$(git -C gl rev-parse --abbrev-ref HEAD)"
+
+      - name: Build and push
+        run: |
+          set -e
+          cd gl
+          # 用 GitLink 仓库里已有的 tools/run_xiaosa.sh：
+          # 它会解密 sun.json、构建、写到 xiaosa/ 和 jar/，最后 commit + push
+          bash tools/run_xiaosa.sh
+
+      - name: Show result
+        if: always()
+        run: |
+          cd gl
+          git log --oneline -3
+          git status --short | head -20
