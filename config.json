@@ -1,5 +1,5 @@
 {
-  "spider": "./jar/spider.jar;md5;172de8105a9742dfc8f30631f203cd6f",
+  "spider": "./jar/spider.jar;md5;3869d9bafa3b567870dcd038b0ed336b",
   "wallpaper": "http://127.0.0.1:9978/proxy?do=wallpaper",
   "logo": "https://pic7.fukit.cn/autoupload/gE6Y0Af2tjXBCNig6CtNDI12_FRYNb81z6UPhMWD8iI/20251224/dJkT/1080X1080/logo.jpg/webp",
   "danmaku": "http://127.0.0.1:9978/proxy?do=danmaku&name={name}&episode={episode}",
@@ -52,6 +52,20 @@
       "name": "360",
       "type": 3,
       "api": "csp_SP360"
+    },
+    {
+      "key": "ACFun",
+      "name": "ACFun",
+      "type": 3,
+      "api": "csp_ACFun",
+      "searchable": 1,
+      "quickSearch": 0,
+      "filterable": 0,
+      "changeable": 0,
+      "style": {
+        "type": "rect",
+        "ratio": 1.433
+      }
     },	  
     {
       "key": "星辰影视",
