@@ -371,10 +371,10 @@
         "ratio": 1.433
       },
       "ext": {
-        "json": "https://wget.la/raw.githubusercontent.com/tushen6/Tomorrow/master/json/B站.png",
+        "n": "哔哩合集",
         "cookie": "http://127.0.0.1:9978/file/TVBox/bili_cookie.txt"
       }
-    },
+    },    
     {
       "key": "哔哩哔哩听书",
       "name": "听书",
@@ -382,16 +382,16 @@
       "api": "csp_Bili",
       "searchable": 0,
       "quickSearch": 0,
-      "filterable": 0,
+      "changeable": 0,
       "ext": {
         "n": "哔哩听书",
         "cookie": "http://127.0.0.1:9978/file/TVBox/bili_cookie.txt"
       },
       "style": {
         "type": "rect",
-        "ratio": 1.597
+        "ratio": 1.618
       }
-    },    
+    },        
     {
       "key": "看看鸭",
       "name": "看鸭",
