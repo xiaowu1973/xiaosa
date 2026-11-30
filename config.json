@@ -303,40 +303,71 @@
       "type": 3,
       "api": "./py/X影视.py"
     },
-	{
-	  "key":"优质资源",
-	  "name":"优质",
-	  "type":1,
-	  "api":"https://api.yyzy-tv.vip/inc/apijson.php",
-	  "searchable":1
-	},
-	{
-	  "key":"创享采集",
-	  "name":"创享",
-	  "type":1,
-	  "api":"https://ys.cxkjg.cn/api/provide/vod/",
-	  "searchable":1,
-	  "quickSearch":1
-	},	  
     {
-      "key": "天堂",
-      "name": "天堂",
-      "type": 3,
-      "api": "csp_AppDrama",
+      "key": "巨量资源",
+      "name": "巨量",
+      "type": 1,
+      "api": "https://api.juliang.live/api/provide/vod",
       "searchable": 1,
-      "quickSearch": 1,
-      "filterable": 1,
-      "ext": {
-        "appName": "电影天堂",
-        "publicKey": "MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQCduNEnfxGaLuQRk5ABzXHhPV43zi00sCHjLo8BYc+Wi6xXm2b4v0i28Sq4WlNCKhseft9fz8kO/qLr6/022o1RcuOU7e4GFL3U9WnNODwRBYSYWd+K8nqpI/tAUDmZEBGRWqjrc7x6aMl3A+xpnWkLbPCLsuhbuuUE3tv09oeOpwIDAQAB",
-        "dataKey": "D2KREWRIBVNAUJJYEDL4VFHOY2Q0PQ==",
-        "dataIv": "OC1A06E197EF10CF3F6058CA7A803B5E",
-        "pkg": "com.dytiantang.one",
-        "host": "",
-        "site": "https://dyttandroid04-1372779881.cos.ap-shanghai.myqcloud.com/app_dyttandroid.txt",
-        "version": "3.0.0.7",
-        "decrypt": "0"
-      }
+      "quickSearch": 1
+    },
+    {
+      "key": "量子资源",
+      "name": "量子",
+      "type": 1,
+      "api": "http://23.224.101.30/api.php/provide/vod/?ac=list",
+      "searchable": 1,
+      "quickSearch": 1
+    },
+    {
+      "key": "优质资源",
+      "name": "优质",
+      "type": 1,
+      "api": "https://api.yyzy-tv.vip/inc/apijson.php",
+      "searchable": 1,
+      "quickSearch": 1
+    },
+    {
+      "key": "创享采集",
+      "name": "创享",
+      "type": 1,
+      "api": "https://ys.cxkjg.cn/api/provide/vod/",
+      "searchable": 1,
+      "quickSearch": 1
+    },	  	  	  
+    {
+      "key": "电影天堂",
+      "name": "天堂",
+      "type": 1,
+      "api": "https://dyttzy.tv/api.php/provide/vod/?ac=list",
+      "searchable": 1,
+      "quickSearch": 1
+    },
+    {
+      "key": "淘片资源",
+      "name": "淘片",
+      "type": 0,
+      "api": "https://taopianapi.com/cjapi/mc10/vod/xml.html",
+      "searchable": 1,
+      "quickSearch": 1
+    },
+    {
+      "key": "猫眼资源",
+      "name": "猫眼",
+      "type": 1,
+      "api": "https://api.maoyanapi.top/api.php/provide/vod",
+      "playUrl": "https://jx.maoyanjx.top/player/?url=",
+      "搜索url": "https://www.maoyanzy.com/index.php/vod/search.html?wd={wd}",
+      "searchable": 1,
+      "quickSearch": 1
+    },
+    {
+      "key": "西瓜资源",
+      "name": "西瓜",
+      "type": 1,
+      "api": "https://xiguazy.tv/api.php/provide/vod/",
+      "searchable": 1,
+      "quickSearch": 1
     },	  
     {
       "key": "师兄",
