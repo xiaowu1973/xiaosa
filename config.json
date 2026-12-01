@@ -220,6 +220,13 @@
       "type": 3,
       "api": "./py/电影人生.py",
       "searchable": 1		
+    },
+    {
+      "key": "多多影视",
+      "name": "多多",
+      "type": 3,
+      "api": "./py/多多影视.py",
+      "searchable": 1		
     },	  
     {
       "key": "九霄视频",
