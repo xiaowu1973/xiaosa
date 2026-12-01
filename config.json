@@ -311,20 +311,81 @@
       "api": "./py/X影视.py"
     },
     {
-      "key": "巨量资源",
-      "name": "巨量",
+      "key": "wsycj",
+      "name": "无水印",
       "type": 1,
-      "api": "https://api.juliang.live/api/provide/vod",
+      "api": "https://api.wsyzy.net/api.php/provide/vod",
       "searchable": 1,
-      "quickSearch": 1
-    },
+      "quickSearch": 1,
+      "filterable": 1,
+      "categories": [
+        "4K电影",
+        "Netflix电影",
+        "Netflix自制剧",
+        "邵氏电影",
+        "演唱会",
+        "动作片",
+        "喜剧片",
+        "爱情片",
+        "科幻片",
+        "恐怖片",
+        "剧情片",
+        "战争片",
+        "记录片",
+        "动画片",
+        "国产剧",
+        "欧美剧",
+        "韩剧",
+        "日剧",
+        "港剧",
+        "台剧",
+        "泰剧",
+        "海外剧",
+        "大陆综艺",
+        "日韩综艺",
+        "港台综艺",
+        "欧美综艺",
+        "国产动漫",
+        "日韩动漫",
+        "欧美动漫",
+        "港台动漫",
+        "海外动漫",
+        "有声动漫",
+        "女频恋爱",
+        "反转爽剧",
+        "古装仙侠",
+        "年代穿越",
+        "脑洞悬疑",
+        "现代都市",
+        "擦边短剧",
+        "漫剧"
+      ]
+    },    
     {
       "key": "量子资源",
       "name": "量子",
       "type": 1,
       "api": "http://23.224.101.30/api.php/provide/vod/?ac=list",
       "searchable": 1,
-      "quickSearch": 1
+      "categories": [
+        "动作片",
+        "喜剧片",
+        "爱情片",
+        "科幻片",
+        "恐怖片",
+        "剧情片",
+        "战争片",
+        "记录片",
+        "动画片",
+        "国产剧",
+        "欧美剧",
+        "海外剧",
+        "大陆综艺",
+        "日韩综艺",
+        "港台综艺",
+        "欧美综艺",
+        "伦理片"
+      ]      
     },
     {
       "key": "优质资源",
@@ -332,7 +393,25 @@
       "type": 1,
       "api": "https://api.yyzy-tv.vip/inc/apijson.php",
       "searchable": 1,
-      "quickSearch": 1
+      "categories": [
+        "动作片",
+        "喜剧片",
+        "爱情片",
+        "科幻片",
+        "恐怖片",
+        "剧情片",
+        "战争片",
+        "记录片",
+        "动画片",
+        "国产剧",
+        "欧美剧",
+        "海外剧",
+        "大陆综艺",
+        "日韩综艺",
+        "港台综艺",
+        "欧美综艺",
+        "倫理片"
+      ] 		
     },
     {
       "key": "创享采集",
@@ -366,7 +445,25 @@
       "playUrl": "https://jx.maoyanjx.top/player/?url=",
       "搜索url": "https://www.maoyanzy.com/index.php/vod/search.html?wd={wd}",
       "searchable": 1,
-      "quickSearch": 1
+      "categories": [
+        "动作片",
+        "喜剧片",
+        "爱情片",
+        "科幻片",
+        "恐怖片",
+        "剧情片",
+        "战争片",
+        "记录片",
+        "动画片",
+        "国产剧",
+        "欧美剧",
+        "海外剧",
+        "大陆综艺",
+        "日韩综艺",
+        "港台综艺",
+        "欧美综艺",
+        "伦理片"
+      ]      
     },
     {
       "key": "西瓜资源",
@@ -375,6 +472,19 @@
       "api": "https://xiguazy.tv/api.php/provide/vod/",
       "searchable": 1,
       "quickSearch": 1
+    },
+    {
+      "key": "克隆合集",
+      "name": "克隆",
+      "type": 4,
+      "api": "http://zhangqun1818.serv00.net/klhj.php"
+    },
+    {
+      "key": "采集集合",
+      "name": "采集+",
+      "type": 4,
+      "api": "http://zhangqun1818.serv00.net/cj/cjjh.php",
+      "ext": "0"
     },	  
     {
       "key": "师兄",
