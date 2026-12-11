@@ -48,10 +48,38 @@
       }
     },  
     {
-      "key": "360影视",
-      "name": "360",
+      "key": "西瓜视频",
+      "name": "西瓜",
       "type": 3,
-      "api": "csp_SP360"
+      "api": "./py/西瓜视频.py"
+    },
+    {
+      "key": "看客视频",
+      "name": "看客",
+      "type": 3,
+      "api": "./py/看客.py"
+    },
+    {
+      "key": "电影天堂",
+      "name": "天堂",
+      "type": 3,
+      "api": "./py/电影天堂.py"
+    },
+    {
+      "key": "网盘聚合",
+      "name": "盘寻",
+      "type": 3,
+      "api": "https://gh-proxy.com/https://github.com/xiaowu1973/config/blob/main/xiaoguopy/网盘搜索.py",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 1,
+      "changeable": 1,
+      "ext": {
+        "mode": "",
+        "uc_cookie": "",
+        "quark_cookie": "",
+        "fast": "1" 
+      }
     },
     {
       "key": "ACFun",
@@ -98,9 +126,9 @@
       "searchable": 1,
       "changeable": 1,
       "ext": {
-        "site": "https://allinadmin.oss-cn-hangzhou.aliyuncs.com/bk/9.txt",
-        "dataKey": "88689667dce61725",
-        "dataIv": "88689667dce61725"
+       "site": "https://allinadmin.oss-cn-hangzhou.aliyuncs.com/bk/9.txt",
+       "dataKey": "88689667dce61725",
+       "dataIv": "88689667dce61725"
       }
     },
     {
@@ -139,11 +167,26 @@
       "api": "./py/剧踪影院.py"
     },    
     {
-      "key": "影探聚合",
-      "name": "影探",
-      "type": 3,
-      "api": "./py/影探聚合.py"
+      "key":"影探",
+      "name":"影探",
+      "type":4,
+      "api":"http://8.134.205.252:39466/pz/sx4k.php/api.php/provide/vod/?ac=list"
     },
+    {
+      "name": "师兄",
+      "key": "师兄",
+      "type": 3,
+      "api": "https://mpimg.cn/down.php/9f46cd2d278e847a096e1543fb81329b.py"
+    },
+    {
+      "key": "py_pianku4k",
+      "name": "片库",
+      "type": 3,
+      "api": "./py/片库4k.py",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 1
+    },	  
     {
       "key": "兄弟影视",
       "name": "兄弟",
@@ -236,10 +279,10 @@
       "searchable": 1,
       "changeable": 1,
       "ext": {
-        "host": "https://dy.stxbed.com",
-        "app_id": "jiuxiao",
-        "versionCode": "10000",
-        "UMENG_CHANNEL": "guan"
+       "host": "https://dy.stxbed.com",
+       "app_id": "jiuxiao",
+       "versionCode": "10000",
+       "UMENG_CHANNEL": "guan"
       }
     },
     {
@@ -248,9 +291,9 @@
       "type": 3,
       "api": "./py/skapp.py",
       "ext": {
-	      "host": "https://kankelm.cn:2024/appdomain.txt",
-	      "key": "ygcnbcvybqqckwqy",
-	      "iv": "1583560747143708"
+	   "host": "https://kankelm.cn:2024/appdomain.txt",
+	   "key": "ygcnbcvybqqckwqy",
+	   "iv": "1583560747143708"
       }
     },
     {
@@ -299,11 +342,17 @@
       "api": "./py/蜜蜂影院.py"
     },
     {
-      "key": "奇点影视",
-      "name": "奇点",
+      "key": "库克影院",
+      "name": "库克",
       "type": 3,
-      "api": "./py/奇点影视.py"
+      "api": "./py/库克影院.py"
     },
+    {
+      "key": "河豚",
+      "name": "河豚",
+      "type": 3,
+      "api": "./py/河豚4K.py"
+    },	  
     {
       "key": "X影视",
       "name": "速影",
@@ -474,36 +523,27 @@
       "quickSearch": 1
     },
     {
-      "key": "克隆合集",
-      "name": "克隆",
-      "type": 4,
-      "api": "http://zhangqun1818.serv00.net/klhj.php"
-    },
-    {
-      "key": "采集集合",
-      "name": "采集+",
-      "type": 4,
-      "api": "http://zhangqun1818.serv00.net/cj/cjjh.php",
-      "ext": "0"
+      "key": "网盘聚合",
+      "name": "盘寻",
+      "type": 3,
+      "api": "./py/网盘搜索.py",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 1,
+      "changeable": 1,
+      "ext": {
+        "mode": "",
+        "uc_cookie": "",
+        "quark_cookie": "",
+        "fast": "1" 
+      }
     },	  
     {
-      "key": "师兄",
-      "name": "师兄",
+      "key": "小鹿影视",
+      "name": "小鹿",
       "type": 3,
-      "api": "csp_AppV7",
-      "ext": {
-        "host": "http://app2.dsx.ac/ndsx.php",
-        "version": "4.0.6",
-        "version_number": "4006",
-        "pk_id": "com.qdsj.zxt.hzjc",
-        "build_time": "1790053427039",
-        "sign_md5": "56a4bb80bd67422e9c5b48f003d445c8",
-        "apk_length": "59954699",
-        "platform": "",
-        "platform_version": "TP1A.220624.014",
-        "user_agent": "Dart/3.11 (dart:io)",
-        "private_key": "MIICdgIBADANBgkqhkiG9w0BAQEFAASCAmAwggJcAgEAAoGBAO9omsi+ys7fmBH3w1d0DfvRAQlj0wLB1BI3Xsb9WSiu4lEc1Me+XubnzTxaQPCBbnuZURerRrO981n9GhsQkDcWmtW+X1mpCllOWt8bbnWwKPsHqemRFxncDWE/d0nA9yrZn6nLVy/J7DJ3cVJlIs9bNLArqEiR8KVrAf1PNSLXAgMBAAECgYBGPn3z2q8s5cP7uaOSHFYiBZ/1PlniXDa6JY7ked9YJX/35qqz9LJps6evRpf5OTDOiRyXAkUbZedqBu5K9KArSGVyxp/Vym4b0siEVeM8qq9Gbf74lHPH+L+X/NmXemydwZHR1lU9PiLJVMsh8o6aAazkB8ijZcsNMyYZUSH36QJBAPvHq511Uz45lx5BtVSZClcUnqPRFSmNnRdjATikDzFTObemnGJU3eL/7VIPWtjEj9LvGP/WyX6gyo1zKc8BRtUCQQDza9oFnSmMHPkvrll/zMxcy3FeOTW0hctBhdIMbBmjJJyhlfTmBOvxwm8I91F05ydkSZ1yLuLhAjLxbjqs2fD7AkB/KOHQvW+UTqu22ULGfiCNyFkyrSc9/EqphBQa0ijmJX1R9nCm7Ou/eLgYKK8eKW/l/WGn3IeZT4XdGJu185QdAkBthqmivQRktuSoP5qlllCdsCxiaPtxLoI2CTBpxnoCngab7g0zMiO3s/Sh5CYSo69lwHnHVrFe7M5fM2nTPHzhAkEAiJETUvYFwCVKNGTYMzUg7v3QblqYXB+IhzcU37sHZOn6a46V5eJDadavIvuEmoxJHWTybi+1ZkN7LeUUg4ylCw=="
-      }
+      "api": "./py/小鹿影视.py",
+      "searchable": 1		
     },    
     {
       "key": "哔哩合集",
@@ -552,15 +592,7 @@
       "api": "./py/搜剧AI.py",
       "type": 3,
       "searchable": 1
-    },	  
-    {
-      "key": "hdmoli",
-      "name": "HDmoli",
-      "type": 3,
-      "api": "csp_HDMoli",
-      "searchable": 1,
-      "quickSearch": 1
-    },	  
+    },	  	  
     {
       "key": "盘搜",
       "name": "盘搜",
