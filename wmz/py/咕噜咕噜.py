@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-咕噜咕噜 —— TVBox 蜘蛛框架Python 爬虫）。
-
+咕噜咕噜 —— TVBox 蜘蛛源（Python 爬虫）。
 """
 
 from __future__ import annotations
@@ -28,13 +27,16 @@ except Exception:
 API_URL = "http://103.45.132.22:19987/app/bn/v2"
 HOST = "http://103.45.132.22:19987"
 USER_AGENT = "Dart/3.10 (dart:io)"
-APP_VERSION = "2.2.5"
+APP_VERSION = "2.3.0"
+# 服务器按声明版本鉴权，旧版会被停用（2.1.3、2.2.5 先后中招）。
+# boot 响应 config 里带当前最新版，boot 后自动采纳跟随；
+# 采纳的版本若被拒，按 config 候选队列逐个退回重试。
 BUILD_NUMBER = "20109"
 APP_SIGNATURE = "32E0AB4FF93A29CE0E6F0BFB01F2F1B788E76262731F3F30F509CB822428ED58"
 DEVICE_BUILD = "pangu-build-component-system-513739-s9vkd-rlxnj-p3rhm"
 VERSION_GUARD_MARKERS = ("__v99_", "glgl.tv", "111.170.58.215", "shu.jpg")
 FALLBACK_PARSERS = {
-    28: {"name": "咕噜金牌", "url": "http://111.170.58.215:5499/api.php?id=",
+    28: {"name": "咕噜咕噜", "url": "http://111.170.58.215:5499/api.php?id=",
          "mode": "json", "result_key": "url", "server": False},
 }
 
@@ -480,7 +482,7 @@ def _derive_key(session_id, shared_x):
 
 # ============ HTTP（纯 urllib） ============
 
-def _http_post(url, body, headers, timeout=15):
+def _http_post(url, body, headers, timeout=30):
     request = urllib.request.Request(url, data=body, headers=headers, method="POST")
     try:
         response = urllib.request.urlopen(request, timeout=timeout)
@@ -498,7 +500,7 @@ def _http_post(url, body, headers, timeout=15):
     return content
 
 
-def _http_get(url, headers, timeout=15):
+def _http_get(url, headers, timeout=30):
     request = urllib.request.Request(url, headers=headers, method="GET")
     try:
         response = urllib.request.urlopen(request, timeout=timeout)
@@ -519,7 +521,7 @@ def _http_get(url, headers, timeout=15):
 # ============ 协议客户端 ============
 
 class _GuluProtocol:
-    def __init__(self, timeout=15):
+    def __init__(self, timeout=60):
         self.timeout = timeout
         self.session_id = ""
         self.session_key = b""
@@ -528,6 +530,9 @@ class _GuluProtocol:
         self.players = {}
         self.parsers = {}
         self.last_detail_error = ""
+        self.app_version = APP_VERSION
+        self._version_queue = []
+        self._version_adopted = False
         self.lock = threading.RLock()
 
     def _post(self, body, header_name, header_value, extra_headers=None):
@@ -582,6 +587,21 @@ class _GuluProtocol:
         return zlib.decompress(compressed, -15)
 
     def request(self, method, payload=b"", scope=3, extra_headers=None):
+        try:
+            return self._request_once(method, payload, scope, extra_headers)
+        except RuntimeError as error:
+            message = str(error)
+            if ("版本已停用" not in message and "未登记" not in message) \
+                    or not self._version_queue:
+                raise
+            self.app_version = self._version_queue.pop(0)
+            self._version_adopted = True
+            self.reset_session()
+            self.handshake()
+            self.boot()
+            return self._request_once(method, payload, scope, extra_headers)
+
+    def _request_once(self, method, payload=b"", scope=3, extra_headers=None):
         with self.lock:
             if not self.session_id:
                 self.handshake()
@@ -606,8 +626,8 @@ class _GuluProtocol:
 
     def boot(self):
         now_us = int(time.time() * 1_000_000)
-        app = (_field_bytes(1, "咕噜咕噜") + _field_bytes(2, APP_VERSION)
-               + _field_bytes(3, b"com.himrsc.viz") + _field_bytes(4, APP_SIGNATURE)
+        app = (_field_bytes(1, "咕噜咕噜") + _field_bytes(2, self.app_version)
+               + _field_bytes(3, b"com.hehefankuai.app") + _field_bytes(4, APP_SIGNATURE)
                + _field_bytes(5, BUILD_NUMBER) + _field_varint(6, now_us)
                + _field_varint(7, now_us))
         device = (_field_bytes(1, self.device_id) + _field_varint(2, 1)
@@ -645,9 +665,45 @@ class _GuluProtocol:
                     "server": bool(_field_value(item, 20, 0, wire=0))}
         self.players = players
         self.parsers = parsers
+        self._adopt_latest_version(config)
+
+    @staticmethod
+    def _version_key(version):
+        try:
+            return tuple(int(x) for x in str(version).split("."))
+        except ValueError:
+            return (0,)
+
+    def _adopt_latest_version(self, config):
+        """boot 响应 config 的子消息里带版本信息（field3=版本串，field4=版本码），
+        取最大者；比当前声明新则采纳并同会话 re-boot 一次，免得下次停用又无数据。"""
+        if self._version_adopted:
+            return
+        candidates = []
+        for _n, _w, sub in _parse_fields(config):
+            if _w != 2:
+                continue
+            try:
+                ver = _text(_field_value(sub, 3, b"", wire=2))
+                code = _field_value(sub, 4, None, wire=0)
+            except Exception:
+                continue
+            if code is not None and re.fullmatch(r"\d+\.\d+\.\d+", ver or ""):
+                candidates.append(ver)
+        if not candidates:
+            return
+        queue = sorted(set(candidates), key=self._version_key, reverse=True)
+        if self.app_version not in queue:
+            queue.append(self.app_version)
+        latest = queue[0]
+        self._version_queue = [v for v in queue if v != latest]
+        if self._version_key(latest) > self._version_key(self.app_version):
+            self.app_version = latest
+            self._version_adopted = True
+            self.boot()
 
     def search(self, keyword, page=1, limit=21, category_id="", genre="", area="",
-               sort="vod_hits_month"):
+               sort="vod_hits_month", year="", lang=""):
         sort = str(sort or "vod_hits_month")
         filters = _field_bytes(18, sort.encode("utf-8")) + _field_varint(19, 1)
         category_id = str(category_id or "").strip()
@@ -659,6 +715,12 @@ class _GuluProtocol:
         area = str(area or "").strip()
         if area:
             filters += _field_bytes(6, area)
+        year = str(year or "").strip()
+        if year:
+            filters += _field_bytes(12, year.encode("utf-8"))
+        lang = str(lang or "").strip()
+        if lang:
+            filters += _field_bytes(7, lang.encode("utf-8"))
         payload = (_field_bytes(1, keyword) + _field_varint(2, int(page))
                    + _field_varint(3, int(limit)) + _field_bytes(5, filters))
         response = self.request(61, payload)
@@ -680,7 +742,7 @@ class _GuluProtocol:
 
     def detail(self, vod_id):
         self.last_detail_error = ""
-        payload = (_field_varint(1, int(vod_id)) + _field_bytes(3, APP_VERSION)
+        payload = (_field_varint(1, int(vod_id)) + _field_bytes(3, self.app_version)
                    + _field_bytes(4, b"1") + _field_varint(5, 1))
         response = self.request(62, payload,
                                 extra_headers={"x-player-page-protection": "1"})
@@ -717,6 +779,8 @@ class _GuluProtocol:
                                 "parser_id": (config.get("parser_ids") or [0])[0],
                                 "episodes": episodes})
         return {"id": str(_field_value(data, 1, vod_id, wire=0)),
+                "actor": ",".join(t for t in (_text(v) for v in _field_values(data, 17, wire=2)) if t),
+                "director": _text(_field_value(data, 18, b"", wire=2)),
                 "name": name, "pic": _text(_field_value(data, 13, b"", wire=2)),
                 "remarks": _text(_field_value(data, 22, b"", wire=2)),
                 "content": _text(_field_value(data, 21, b"", wire=2)),
@@ -739,7 +803,7 @@ class _GuluProtocol:
 # ============ T3 接口 ============
 
 class Spider:
-    """咕噜咕噜"""
+    """咕噜咕噜 T3 源（TVBox type=3 Python 爬虫）。"""
 
     source_name = "gulu"
     display_name = "咕噜咕噜"
@@ -756,11 +820,13 @@ class Spider:
     _categories = [("1", "电影"), ("2", "电视剧"), ("3", "综艺"),
                    ("4", "动漫"), ("5", "短剧"), ("60", "直播")]
 
-    # ---- 二级分类（筛选字段经服务器实测：F8=类型，F6=地区，F18=排序） ----
+    # ---- 二级分类（筛选字段经服务器实测：F8=类型，F6=地区，F12=年份，F7=语言，F18=排序） ----
     _filter_genres = ["动作", "喜剧", "爱情", "科幻", "恐怖", "剧情", "战争", "犯罪",
                       "悬疑", "动画", "冒险", "奇幻", "惊悚", "家庭"]
     _filter_areas = ["大陆", "香港", "台湾", "美国", "日本", "韩国", "英国", "法国",
                      "泰国", "印度"]
+    _filter_years = [str(y) for y in range(2026, 2012, -1)]
+    _filter_langs = ["国语", "粤语", "英语", "韩语", "日语", "泰语", "闽南语"]
     _filter_sorts = [("月热门", "vod_hits_month"), ("周热门", "vod_hits_week"),
                      ("日热门", "vod_hits_day"), ("最新", "vod_time"),
                      ("评分", "vod_score")]
@@ -775,6 +841,8 @@ class Spider:
         return [
             _row("类型", [(g, g) for g in cls._filter_genres]),
             _row("地区", [(a, a) for a in cls._filter_areas]),
+            _row("年份", [(y, y) for y in cls._filter_years]),
+            _row("语言", [(l, l) for l in cls._filter_langs]),
             _row("排序", list(cls._filter_sorts)),
         ]
 
@@ -809,7 +877,7 @@ class Spider:
             h["Referer"] = referer
         if self.s is not None:
             try:
-                r = self.s.get(url, headers=h, timeout=12, allow_redirects=True)
+                r = self.s.get(url, headers=h, timeout=30, allow_redirects=True)
                 if r.status_code < 400:
                     return r.text
             except Exception:
@@ -817,7 +885,7 @@ class Spider:
         try:
             import urllib.request
             req = urllib.request.Request(url, headers=h)
-            with urllib.request.urlopen(req, timeout=12) as resp:
+            with urllib.request.urlopen(req, timeout=30) as resp:
                 return resp.read().decode("utf-8", "ignore")
         except Exception:
             return ""
@@ -855,17 +923,17 @@ class Spider:
             self.last_error = "%s:%s" % (type(e).__name__, e)
 
     def _search(self, keyword, page=1, limit=21, category_id="", genre="", area="",
-                sort="vod_hits_month"):
+                sort="vod_hits_month", year="", lang=""):
         self._ensure_boot()
         try:
             return self.protocol.search(keyword, page, limit, category_id,
-                                        genre=genre, area=area, sort=sort)
+                                        genre=genre, area=area, sort=sort, year=year, lang=lang)
         except Exception:
             try:
                 self.protocol.reset_session()
                 self._ensure_boot()
                 return self.protocol.search(keyword, page, limit, category_id,
-                                            genre=genre, area=area, sort=sort)
+                                            genre=genre, area=area, sort=sort, year=year, lang=lang)
             except Exception as e:
                 self.last_error = "%s" % e
                 return {"videos": [], "page": page, "pagecount": 1,
@@ -892,8 +960,10 @@ class Spider:
         tid = str(tid or "").strip()
         genre = self._extend_value(extend, "类型")
         area = self._extend_value(extend, "地区")
+        year = self._extend_value(extend, "年份")
+        lang = self._extend_value(extend, "语言")
         sort = self._extend_value(extend, "排序") or "vod_hits_month"
-        result = self._search("", pg, 21, tid, genre=genre, area=area, sort=sort)
+        result = self._search("", pg, 21, tid, genre=genre, area=area, sort=sort, year=year, lang=lang)
         return {"class": [{"type_id": t, "type_name": nm}
                           for t, nm in self._categories],
                 "filters": {t: self._filters_for(t) for t, nm in self._categories},
@@ -935,6 +1005,8 @@ class Spider:
             "vod_pic": detail["pic"],
             "vod_year": detail["year"],
             "vod_area": detail["area"],
+            "vod_actor": detail.get("actor", ""),
+            "vod_director": detail.get("director", ""),
             "vod_content": detail["content"],
             "vod_remarks": detail["remarks"],
             "vod_play_from": "$$$".join(p[0] for p in paired),
@@ -1061,7 +1133,7 @@ class Spider:
         encoded = quote(str(play_id), safe="")
         target = api_url.replace("{url}", encoded) if "{url}" in api_url else api_url + encoded
         try:
-            status, body = _http_get(target, {"User-Agent": USER_AGENT}, 15)
+            status, body = _http_get(target, {"User-Agent": USER_AGENT}, 30)
             payload = json.loads(body.decode("utf-8", "replace")) if status == 200 else {}
         except Exception:
             payload = {}
@@ -1102,7 +1174,7 @@ class Spider:
         h = dict(self.header)
         if self.s is not None:
             try:
-                r = self.s.get(u, headers=h, timeout=15)
+                r = self.s.get(u, headers=h, timeout=30)
                 return [200, r.headers.get("Content-Type", "application/octet-stream"),
                         r.content, None]
             except Exception:
@@ -1110,7 +1182,7 @@ class Spider:
         try:
             import urllib.request
             req = urllib.request.Request(u, headers=h)
-            with urllib.request.urlopen(req, timeout=15) as resp:
+            with urllib.request.urlopen(req, timeout=30) as resp:
                 return [200, resp.headers.get("Content-Type", "application/octet-stream"),
                         resp.read(), None]
         except Exception:
@@ -1172,7 +1244,7 @@ if __name__ == "__main__":
     import argparse
     import sys
 
-    parser = argparse.ArgumentParser(description="咕噜咕噜 T3 源自检")
+    parser = argparse.ArgumentParser(description="咕噜咕噜 蜘蛛源自检")
     sub = parser.add_subparsers(dest="action", required=True)
 
     sub.add_parser("home")
