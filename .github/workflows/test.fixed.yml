@@ -5,38 +5,66 @@ on:
     - cron: "20 5 * * *"
   push:
     branches:
-      - master
+      - main
     paths:
       - "tools/**"
 
-# git push 需要写权限；新仓库默认 GITHUB_TOKEN 是只读的
+# git push 需要写权限；新仓库默认 GITHUB_TOKEN 只有只读权限
 permissions:
   contents: write
 
 jobs:
-  # job id 只能用字母、数字、_、-，中文会直接导致工作流校验失败
   update-hjm:
     name: 哈基米
     runs-on: ubuntu-latest
-    continue-on-error: true
     steps:
-      - name: Checkout the branch
+      - name: Checkout
         uses: actions/checkout@v7
 
       - name: 哈基米 tools
+        working-directory: tools
         run: |
-          pwd
-          cd tools/
-          python3 -m pip install demjson3 pycryptodome requests --break-system-packages
-          python3 tvbox.py "https://17264.kstore.space/哈基米.png" hjm.json dec
+          set -e
+          python3 -m pip install --break-system-packages demjson3 pycryptodome requests
+
+          # URL 里的中文必须 percent-encode，否则 tvbox.py 用 urllib 请求会报
+          # 'ascii' codec can't encode characters
+          python3 tvbox.py "https://17264.kstore.space/%E5%93%88%E5%9F%BA%E7%B1%B3.png" hjm.json dec
+          if [ ! -s hjm.json ]; then
+            echo "::error::解密失败，hjm.json 没有生成"
+            exit 1
+          fi
+
+          # build_local.py 只会生成 output/api.json 和 output/spider.jar
+          EXPECTED_MD5=$(python3 - <<'PY'
+          import json
+          data = json.load(open('hjm.json', encoding='utf-8'))
+          parts = data.get('spider', '').split(';')
+          print(parts[2] if len(parts) > 2 else '')
+          PY
+          )
+
           python3 build_local.py hjm.json output
-          # 输出目录必须和下面 artifact 上传路径中的目录保持一致
-          \cp -pdr output/* ../哈基米/
+
+          if [ ! -s output/spider.jar ]; then
+            echo "::error::spider.jar 没有生成"
+            exit 1
+          fi
+          if [ -n "$EXPECTED_MD5" ]; then
+            ACTUAL_MD5=$(md5sum output/spider.jar | awk '{print $1}')
+            EXPECTED_MD5=$(echo "$EXPECTED_MD5" | tr '[:upper:]' '[:lower:]')
+            if [ "$ACTUAL_MD5" != "$EXPECTED_MD5" ]; then
+              echo "::error::spider.jar MD5 不匹配（期望 $EXPECTED_MD5，实际 $ACTUAL_MD5），可能是 build_local 回退用了别的源的 jar"
+              exit 1
+            fi
+          fi
+
+          mv -f output/api.json output/hjm.json
+          mkdir -p ../哈基米 ../jar
+          cp -a output/. ../哈基米/
           python3 copy_xbpq.py ./output/hjm.json
-          \cp -pdr ./output/hjm.jar ../jar/hjm.jar
+          cp -a output/spider.jar ../jar/hjm.jar
           rm -rf output hjm.json
-          cd ../
-        shell: bash
 
       - name: Upload 哈基米 artifacts
         uses: actions/upload-artifact@v7
@@ -45,7 +73,6 @@ jobs:
           path: |
             jar/hjm.jar
             哈基米/
-            XBPQ/
             json/
             py/
             js/
@@ -55,7 +82,7 @@ jobs:
     runs-on: ubuntu-latest
     if: always()
     steps:
-      - name: Checkout the branch
+      - name: Checkout
         uses: actions/checkout@v7
 
       - name: Download 哈基米 artifacts
@@ -64,14 +91,14 @@ jobs:
           name: 哈基米-output
         continue-on-error: true
 
-      - name: Git push assets to "release" branch
+      - name: Git push
         run: |
           git config --local user.name "github-actions[bot]"
           git config --local user.email "github-actions[bot]@users.noreply.github.com"
-          git add .
-          if ! git diff-index --quiet HEAD --; then
-            git commit -m "更新源 $(date +%Y%m%d%H%M)"
-            git push -f origin master
-          else
+          git add -A
+          if git diff-index --quiet HEAD --; then
             echo "没有文件更新，不执行 git push"
+            exit 0
           fi
+          git commit -m "更新源 $(date +%Y%m%d%H%M)"
+          git push origin HEAD:main
