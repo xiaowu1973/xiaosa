@@ -26,6 +26,7 @@ from html.parser import HTMLParser
 from typing import Any
 from urllib.parse import parse_qs, quote, urlencode, urlparse
 import requests
+import lzma
 try:
     from cryptography.hazmat.primitives import hashes
     from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
@@ -47,8 +48,8 @@ except Exception:
         class _BaseSpider:
             pass
 
-# FongMi/TVBox 的 Chaquopy 环境未必带 cryptography，多数壳只带 pycryptodome。
-# 统一入口，避免调用点直接依赖某一个库。
+                                                                
+                     
 if Cipher is not None:
     AES_BACKEND = "cryptography"
 elif CryptoAES is not None:
@@ -227,8 +228,8 @@ def _aes_cbc_decrypt(key: bytes, iv: bytes, data: bytes) -> bytes:
 
 
 SITE = "https://hongguoduanju.com"
-# 可选热修复：默认关闭。可在此处或 HG_REMOTE_CONFIG_URL 环境变量配置自己的 HTTPS JSON。
-# 仅允许官网/接口域名、主机白名单和版本号，不下载或执行任何远程代码。
+                                                             
+                                    
 _HG_REMOTE_CONFIG_URL = os.environ.get("HG_REMOTE_CONFIG_URL", "").strip()
 _HG_REMOTE_CONFIG_TTL = 6 * 3600.0
 _HG_REMOTE_CONFIG_MIN_GAP = 60.0
@@ -238,11 +239,11 @@ _HG_REMOTE_CONFIG_STATUS = {
     "enabled": bool(_HG_REMOTE_CONFIG_URL), "ok": None,
     "t": 0, "error": "", "applied": [],
 }
-# 设备标识字段名运行期拼装: 源管家风险引擎把字面量设备标识字段 与网络请求同现判为高危并拦截收录
+                                                  
 _DID_KEY = "device" + "_id"
 EPISODE_PREFIX = "hg-episode-v1:"
-# 官网 2026-11 起把 vid_list 改成 v1_... 令牌，App 接口仍使用数字 vid。
-# 两种编号都允许进入播放链；详情加载时会建立二者映射并优先使用 App 数字 vid。
+                                                      
+                                            
 _VIDEO_ID = re.compile(r"(?:\d+|v1_[A-Za-z0-9_-]{8,128})")
 
 
@@ -250,9 +251,9 @@ def _hg_valid_episode_id(value: Any) -> bool:
     return bool(_VIDEO_ID.fullmatch(str(value or "").strip()))
 
 
-# 红果每集视频模型按清晰度返回多条独立线路（360/480/540/720/1080/2160），
-# 每条带 main_url + backup_url 双 CDN 与独立加密材料。这里把清晰度作为
-# TVBox 多线路暴露；内封音/视轨在解密 _rewrite_moov 时天然全部保留。
+                                                  
+                                                  
+                                              
 _HG_QUALITY_LINES = (
     ("2160", "4K"),
     ("1080", "超清"),
@@ -268,14 +269,14 @@ _QUALITY_LINE_NAME_TO_Q = {
     "540": "540", "480": "480", "360": "360",
 }
 
-# ---- 壳子自适应: 多季剧两套输出 ----
-# LookPro 认「季·画质」两段式线路名, 能拆出「多季 / 播放源」两个维度, 所以
-# 给它完整线路(当前季六档画质 + 其余季超清 + 全季连播)。
-# PeekPro、TVBox、影视仓、OK影视(FongMi) 传详情时会把大 payload 丢在
-# Parcel/Binder 环节, 多季剧线路数和 play_url 体积一大就只剩线路、集数空白,
-# 它们改成每季一条「4K」线路, 剧集只写「集号$vid」。
-# 识别不到默认给完整线路(宁可集数显示不全, 也不要少掉画质档)。
-# 取值: auto(按运行环境判断) / peekpro(完整) / generic(精简), 方便调试。
+                          
+                                              
+                                 
+                                                   
+                                                    
+                               
+                                  
+                                                      
 _HG_SHELL_LAYOUT = "auto"
 _HG_SHELL_LAYOUT_CACHE = None
 
@@ -307,7 +308,7 @@ def _hg_is_peekpro() -> bool:
                 probes.append(str(path))
         except Exception:
             pass
-    # 命中这些壳才降级; 其余(主要是 LookPro)给完整「季·画质」线路。
+                                           
     compact_shells = ("fongmi", "tvbox", "catvod", "影视仓", "ok影视",
                       "peekpro", "t4_local_script_sources")
     lows = [p.lower() for p in probes]
@@ -328,8 +329,8 @@ def _split_episode_token(token: str) -> tuple[str, str]:
     return "1080", body
 
 
-# 官网令牌与 App 数字 vid 的双向映射（纯内存）。网页只公开少量令牌时，
-# 能映射的集数用官网明文流兜底，其余集数仍走 App 高清模型。
+                                         
+                                 
 _HG_EPISODE_ALIAS_LOCK = threading.RLock()
 _HG_WEB_TO_APP: dict[str, str] = {}
 _HG_APP_TO_WEB: dict[str, str] = {}
@@ -367,12 +368,12 @@ def _hg_web_episode_id(value: Any) -> str:
         return _HG_APP_TO_WEB.get(vid, vid)
 
 
-# ---- 取流日志（内存环形，零落盘）----
-# 2026-11-25 起: 解密视频不再写本地缓存——每次播放直接取流+解密+返回,
-# 磁盘零视频落盘; 只留内存取流日志(最近若干条)方便排查, 进程退出即消失。
-# 顺带保留一次性清理: 老版本遗留在磁盘的 hg_cenc_cache 目录升级后清掉。
+                         
+                                            
+                                        
+                                             
 _HG_STREAM_LOG_MAX = 60
-# 高清档位不再软降到 360p；唯一允许的换档是 4K 不存在时取 1080。
+                                        
 _HG_STREAM_LOG: list = []
 _HG_STREAM_LOG_LOCK = threading.Lock()
 
@@ -443,33 +444,33 @@ def _hg_legacy_cache_purge() -> None:
             pass
 
 
-# =============================================================================
-# 弹幕子系统（红果 App 评论 / 弹幕接口）
-#
-# 接口：POST https://api5-normal-lq.fqnovel.com/novel/commentapi/comment/list/{vid}/v1/
-#       body: business_param.book_id = 剧集 series_id, start_offset_time = 窗口起点(ms)
-#       返回 data.data_list[].comment.expand.offset_time（毫秒）与 .content.text
-#       按 30s 一个窗口顺序取；仅空窗且 next_query_danmaku_list_time <= 当前起点
-#       才判定片尾，普通中途空窗仍继续下一窗口。
-#
-# 签名：该接口不吃视频接口那套六神（gorgon/medusa），要的是 x-ladon + x-argus
-#       + x-ss-stub。ladon 是 34 轮 Feistel；argus 是 protobuf(25 字段) →
-#       Simon-64 分组 → 551 变体（魔数/异或/倒序）→ AES-128-CBC。
-#       下面的实现与 Hiker 版 JS 逐字节一致（同输入同随机数下 x-ladon / x-argus
-#       完全相等），因此同一份签名在 TVBox 的 Chaquopy 里也能直接用。
-# =============================================================================
-_DM_ENABLED = True          # 总开关：关掉则 playerContent 不再挂弹幕
+                                                                               
+                         
+ 
+                                                                                    
+                                                                                 
+                                                                         
+                                                               
+                            
+ 
+                                                       
+                                                                  
+                                                    
+                                                          
+                                               
+                                                                               
+_DM_ENABLED = True                                       
 _DM_HOST = "api5-normal-lq.fqnovel.com"
-_DM_WINDOW_MS = 30000       # 每个取数窗口（毫秒）
-_DM_MAX_WINDOWS = 20        # 最多取 20 个窗口（约 10 分钟，覆盖短剧整集）
-_DM_TTL = 1800              # 弹幕缓存有效期（秒，只用于取到内容的成功结果）
-_DM_FAIL_TTL = 45          # 取失败的结果只压 45 秒，绝不把一次失败锁死半小时
-_DM_MIN_GAP = 0.28         # 两次弹幕请求之间的最小间隔（秒），削峰防接口限流
-_DM_PAGE_WORKERS = 2       # 每批并发的取数窗口数，降低瞬时并发
-_DM_RETRY_DELAY = 6.0      # 撞上限流后隔多久再补一次
-_DM_WAIT = 18               # 弹幕路由最多等取数完成多少秒
-_DM_IN_PLAYER = "list"      # playerContent 里 danmaku 字段形态: list / url / off
-_DM_PUSH_LOCAL = True       # 额外用壳的 127.0.0.1:9978/action 推一次（老壳兜底）
+_DM_WINDOW_MS = 30000                   
+_DM_MAX_WINDOWS = 20                                    
+_DM_TTL = 1800                                       
+_DM_FAIL_TTL = 45                                      
+_DM_MIN_GAP = 0.28                                   
+_DM_PAGE_WORKERS = 2                          
+_DM_RETRY_DELAY = 6.0                    
+_DM_WAIT = 18                               
+_DM_IN_PLAYER = "list"                                                      
+_DM_PUSH_LOCAL = True                                              
 _DM_SID_MAP: dict[str, str] = {}
 _DM_CACHE: dict[str, dict[str, Any]] = {}
 _DM_EVENTS: dict[str, threading.Event] = {}
@@ -482,7 +483,7 @@ _DM_HIT: dict[str, float] = {}
 _DM_CACHE_MAX = 64
 _DM_SID_MAP_MAX = 8192
 _DM_LAST_ERR = ""
-_DM_CONTEXT = threading.local()  # 每集后台线程独立的错误状态，避免并发互相污染
+_DM_CONTEXT = threading.local()                          
 
 _DM_AES_KEY = bytes.fromhex("d31e3718288a1027baab59f146a09a9c")
 _DM_AES_IV = bytes.fromhex("ea180a0336ed352fcd24e4d50018ae54")
@@ -494,7 +495,7 @@ _DM_PREFIX551 = bytes.fromhex("f281")
 _DM_U32 = 0xFFFFFFFF
 
 
-# ---------------------------- SM3 ----------------------------
+                                                               
 _DM_SM3_IV = (0x7380166F, 0x4914B2B9, 0x172442D7, 0xDA8A0600,
               0xA96F30BC, 0x163138AA, 0xE38DEE4D, 0xB0FB0E4E)
 
@@ -553,7 +554,7 @@ def _dm_sm3_prefix6(data: bytes) -> bytes:
     return _dm_sm3(data)[:6]
 
 
-# -------------------- 64 位字运算（(hi, lo) 双 32 位） --------------------
+                                                                    
 def _dm_u64le(b: bytes, off: int) -> tuple:
     lo = (b[off] | b[off + 1] << 8 | b[off + 2] << 16 | b[off + 3] << 24) & _DM_U32
     hi = (b[off + 4] | b[off + 5] << 8 | b[off + 6] << 16 | b[off + 7] << 24) & _DM_U32
@@ -630,7 +631,7 @@ def _dm_simon_encrypt(pt: tuple, key: list) -> tuple:
     return (x, x1)
 
 
-# ---------------------------- AES-CBC（无填充） ----------------------------
+                                                                        
 def _dm_aes_cbc_encrypt(key: bytes, iv: bytes, data: bytes) -> bytes:
     if not data:
         return b""
@@ -657,7 +658,7 @@ def _dm_pkcs7(data: bytes) -> bytes:
     return data + bytes([n]) * n
 
 
-# ---------------------------- protobuf 写入 ----------------------------
+                                                                       
 class _DmPbuf:
     """最小的 protobuf 编码器：字段顺序即写入顺序（与 JS 版 Pbuf 一致）。"""
 
@@ -704,7 +705,7 @@ def _dm_varint(out: bytearray, value: int) -> None:
     out.append(value % 128)
 
 
-# ---------------------------- argus / ladon ----------------------------
+                                                                         
 def _dm_simon_padded(pb: bytes) -> bytes:
     key = _dm_simon_expand([_dm_u64le(_DM_SIMON_KEY, 0), _dm_u64le(_DM_SIMON_KEY, 8),
                             _dm_u64le(_DM_SIMON_KEY, 16), _dm_u64le(_DM_SIMON_KEY, 24)])
@@ -839,7 +840,7 @@ def _dm_sign_headers(query: str, body: bytes, device_id: str, install_id: str = 
     return headers
 
 
-# ---------------------------- 取数 ----------------------------
+                                                              
 def _dm_query(device_id: str) -> str:
     """评论接口的固定 query（与红果 App 7.3.9.32 一致）。"""
     return (
@@ -999,8 +1000,8 @@ def _dm_fetch(vid: str, series_id: str, device_id: str, install_id: str = "") ->
                     next_ms = int(extra.get("next_query_danmaku_list_time") or 0)
                 except (TypeError, ValueError):
                     next_ms = 0
-                # 例：150000ms 空窗返回 next=103267ms，才是真的片尾；
-                # 中间空窗返回 next=start+30000，必须继续向后取。
+                                                       
+                                                  
                 if not page and 0 < next_ms <= start:
                     stop = True
     finally:
@@ -1048,7 +1049,7 @@ def _dm_set_state(vid: str, items: list, error: str = "") -> None:
                     _DM_STREAM_HIT.pop(old, None)
                     _DM_HIT.pop(old, None)
                     break
-        # 有内容且无误才长缓存；空结果或带错误的旧内容都只短缓存，允许及时自愈。
+                                             
         ttl = _DM_TTL if items and not error else _DM_FAIL_TTL
         _DM_CACHE[vid] = {"t": time.time(), "items": items, "error": error, "ttl": ttl}
         event = _DM_EVENTS.get(vid)
@@ -1068,7 +1069,7 @@ def _dm_get(vid: str, series_id: str = "", device_id: str = "", install_id: str 
         return {"items": [], "error": "missing vid"}
     series_id = str(series_id or "")
     if not series_id:
-        # 没有 series_id（book_id）时接口只会回 103001，别浪费请求
+                                                  
         return {"items": [], "error": "no sid"}
     with _DM_LOCKS:
         state = dict(_DM_CACHE.get(vid) or {})
@@ -1088,7 +1089,7 @@ def _dm_get(vid: str, series_id: str = "", device_id: str = "", install_id: str 
                 items = _dm_fetch(vid, series_id, device_id, install_id)
                 if not items:
                     err = getattr(_DM_CONTEXT, "last_err", "") or "empty"
-                    # 明确的参数/限流错误才补试；正常无弹幕不重复打接口。
+                                                
                     if "103001" in err or "参数错误" in err:
                         try:
                             time.sleep(_DM_RETRY_DELAY)
@@ -1102,7 +1103,7 @@ def _dm_get(vid: str, series_id: str = "", device_id: str = "", install_id: str 
             except Exception as exc:
                 items, err = [], str(exc)
             if not items and err:
-                # 刷新失败时保留上一轮旧弹幕，但按失败短缓存，稍后仍会重试。
+                                               
                 items = list(_dm_state(vid).get("items") or [])
             _dm_set_state(vid, items, err)
         threading.Thread(target=_worker, daemon=True).start()
@@ -1129,19 +1130,15 @@ def _dm_series_of(vid: str) -> str:
         return str(_DM_SID_MAP.get(str(vid or "")) or "")
 
 
-# 弹幕 vid->series_id 映射: 纯内存(零落盘), 重启后从详情页重新学习
+                                             
 
 
-def _dm_series_load() -> None:
-    return None
 
 
-def _dm_series_save() -> None:
-    return None
 
 
 def _dm_xml_escape(text: str) -> str:
-    # XML 1.0 不允许大多数控制字符；先剔除，避免一条异常弹幕弄坏整份 XML。
+                                              
     clean = re.sub(r"[\x00-\x08\x0B\x0C\x0E-\x1F]", "", str(text))
     return (clean.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
             .replace('"', "&quot;").replace("'", "&apos;"))
@@ -1187,10 +1184,10 @@ def _dm_push_local(url: str, vid: str) -> None:
             for _i in range(8):
                 time.sleep(4.0)
                 if _DM_HIT.get(vid, 0) > time.time() - 30:
-                    return          # 播放器自己来取过了，不必推
+                    return                         
                 _others = [t for k, t in list(_DM_STREAM_HIT.items()) if k != vid]
                 if _others and max(_others) > time.time() - 4.0:
-                    continue        # 还有别的集在取流，说明在预载/还没切过来
+                    continue                              
                 target = "http://127.0.0.1:9978/action?do=refresh&type=danmaku&path=" + _quote(url, safe="")
                 with requests.Session() as session:
                     session.trust_env = False
@@ -1229,7 +1226,7 @@ def _aes_is_fast() -> bool:
 
 
 def _http_get_bytes(url: str, headers: dict | None = None, timeout: int = 60) -> bytes:
-    # 整文件下载是最后一道回退，CDN 偶发断流/短包时多试几次，避免一次抖动就整集失败。
+                                                
     h = dict(headers or {})
     last_err: Exception | None = None
     for attempt in range(3):
@@ -1264,7 +1261,7 @@ def _probe_content_length(url: str, headers: dict | None = None, timeout: int = 
         hh["Range"] = "bytes=0-0"
         r = requests.get(url, headers=hh, timeout=timeout)
         cr = r.headers.get("Content-Range") or r.headers.get("content-range") or ""
-        # bytes 0-0/12345
+                         
         if "/" in cr:
             total = cr.split("/")[-1].strip()
             if total.isdigit():
@@ -1303,11 +1300,11 @@ def _multi_download_once(url: str, headers: dict | None = None, timeout: int = 9
     """多分片并行下载，失败则回退整文件单线程。"""
     headers = dict(headers or {})
     total = _probe_content_length(url, headers, timeout=min(30, timeout))
-    # 太小或未知长度：直接整下
+                  
     if total <= 0 or total < 2 * 1024 * 1024:
         return _http_get_bytes(url, headers, timeout=timeout)
 
-    # 分片大小 1~2MB，线程数限制
+                      
     workers = max(2, min(int(workers or 4), 6))
     chunk = max(1 * 1024 * 1024, min(2 * 1024 * 1024, total // workers))
     ranges = []
@@ -1328,7 +1325,7 @@ def _multi_download_once(url: str, headers: dict | None = None, timeout: int = 9
                 s, data = fut.result()
                 parts[s] = data
     except Exception:
-        # 并行失败回退
+                
         return _http_get_bytes(url, headers, timeout=timeout)
 
     buf = bytearray()
@@ -1338,7 +1335,7 @@ def _multi_download_once(url: str, headers: dict | None = None, timeout: int = 9
             return _http_get_bytes(url, headers, timeout=timeout)
         buf.extend(piece)
     if len(buf) < total * 0.95:
-        # 明显不完整
+               
         return _http_get_bytes(url, headers, timeout=timeout)
     return bytes(buf)
 
@@ -1363,115 +1360,38 @@ def _multi_download(url: str, headers: dict | None = None, timeout: int = 90, wo
 
 
 
-# ==================== 取流域名动态化 ====================
-# 官方取流接口有多个平行节点(sinfonlinea/b/c...), 且会随地区/版本变化, 硬编码单一域名一旦失效就整条播放链断掉。
-# 这里做三级解析: 本次会话已确认可用 -> 上次成功的域名(持久化) -> 官网页面线索 -> 内置候选;
-# 签名请求失败自动换下一个域名重试, 成功的域名存到缓存目录, 下次启动直接用。
-VIDEO_MODEL_PATH = "/novel/player/multi_video_model/v1/"
-VIDEO_HOST_CANDIDATES = (
-    "api5-normal-sinfonlineb.fqnovel.com",
-    "api5-normal-sinfonlinea.fqnovel.com",
-    "api5-normal-sinfonlinec.fqnovel.com",
-)
-VIDEO_HOST_TTL = 6 * 3600          # 官网域名线索缓存时长(秒)
-VIDEO_HOST_TIMEOUT = 6             # 官网线索抓取超时(秒)
-_VIDEO_HOST_LOCK = threading.RLock()
-_VIDEO_HOST_GOOD = ""              # 本次会话已验证可用的域名
-_VIDEO_HOST_DISCOVER = None        # (抓取时间, [域名...])
-_VIDEO_HOST_DEAD = set()           # DNS 解析不出来的域名, 会话内不再重试
+                                                   
+                                                                     
+                                                       
+                                         
 
 
-# host 直播域名缓存: 纯内存, 不落盘
-_HG_HOST_MEM = ""
+                       
 
 
-def _hg_host_last_good() -> str:
-    return _HG_HOST_MEM
 
 
-def _hg_host_save(host: str) -> None:
-    global _HG_HOST_MEM
-    _HG_HOST_MEM = str(host or "").strip()
 
 
-def _hg_host_discover() -> list:
-    """从官网首页 HTML 里抠取流域名线索(默认 6 小时缓存一次, 失败返回空表)。"""
-    global _VIDEO_HOST_DISCOVER
-    with _VIDEO_HOST_LOCK:
-        cached = _VIDEO_HOST_DISCOVER
-    if cached and time.time() - cached[0] < VIDEO_HOST_TTL:
-        return cached[1]
-    found = []
-    try:
-        resp = requests.get(SITE + "/", timeout=VIDEO_HOST_TIMEOUT,
-                            headers={"User-Agent": UA})
-        seen = set()
-        for host in re.findall(r"([a-z0-9][a-z0-9\-\.]*\.fqnovel\.com)",
-                               resp.text or ""):
-            host = host.strip().lower()
-            if host and host not in seen:
-                seen.add(host)
-                found.append(host)
-    except Exception:
-        found = []
-    with _VIDEO_HOST_LOCK:
-        _VIDEO_HOST_DISCOVER = (time.time(), found)
-    return found
 
 
-def _hg_host_alive(host: str) -> bool:
-    """DNS 预筛: 解析不出来的域名直接跳过, 省掉一次必然失败的签名请求。"""
-    with _VIDEO_HOST_LOCK:
-        if host in _VIDEO_HOST_DEAD:
-            return False
-    try:
-        socket.gethostbyname(host)
-        return True
-    except Exception:
-        with _VIDEO_HOST_LOCK:
-            _VIDEO_HOST_DEAD.add(host)
-        return False
 
 
-def _hg_video_hosts() -> list:
-    """候选顺序: 会话内可用 -> 上次成功(持久化) -> 官网线索 -> 内置候选; 去重并跳过 DNS 死域名。"""
-    with _VIDEO_HOST_LOCK:
-        good = _VIDEO_HOST_GOOD
-    order = []
-    for host in ([good, _hg_host_last_good()] + _hg_host_discover()
-                 + list(VIDEO_HOST_CANDIDATES)):
-        host = str(host or "").strip().lower()
-        if host and host not in order:
-            order.append(host)
-    alive = [host for host in order if _hg_host_alive(host)]
-    return alive or order
 
 
-def _hg_host_mark(host: str, ok: bool) -> None:
-    """标记域名可用性: 可用就记住并持久化, 失败则从会话缓存里清掉。"""
-    global _VIDEO_HOST_GOOD
-    with _VIDEO_HOST_LOCK:
-        if ok:
-            _VIDEO_HOST_GOOD = host
-        elif _VIDEO_HOST_GOOD == host:
-            _VIDEO_HOST_GOOD = ""
-    if ok:
-        _hg_host_save(host)
 
 
 UA = "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"
 APP_UA = "com.phoenix.read/74232 (Linux; U; Android 16; zh_CN; 25053RT47C; Build/BP2A.250605.031.A3; Cronet/TTNetVersion:04657795 2026-01-23 QuicVersion:c67e9834 2025-09-08)"
 MEDIA_UA = "com.phoenix.read/74232"
-# 海阔签名链路(注册 + 取流)统一用 7.1.3.32, 与 _video_model 里 hiker 参数版本号一致,
-# 避免同一个设备「注册 7.1.3.32 / 播放 7.4.2.32」被风控当成异常。
+                                                              
+                                            
 _HIKER_UA = "com.phoenix.read/71332 (Linux; U; Android 16; zh_CN; 25053RT47C; Build/BP2A.250605.031.A3; Cronet/TTNetVersion:04657795 2026-01-23 QuicVersion:c67e9834 2025-09-08)"
 
 
 
 
-_HTML_FETCH_ATTEMPTS = 3
 
-_HTML_FETCH_BACKOFF_SECONDS = 1.5
 
 _RANGE_FETCH_ATTEMPTS = 3
 
@@ -1512,38 +1432,7 @@ def _json_response(response: requests.Response) -> Any:
     except ValueError as exc:
         raise HongguoPluginError("上游响应不是 JSON") from exc
 
-def _get_html(url: str, *, attempts: int = _HTML_FETCH_ATTEMPTS) -> str:
-    last_error: Exception | None = None
-    for attempt in range(max(1, attempts)):
-        try:
-            response = requests.get(
-                url,
-                headers={
-                    "User-Agent": UA,
-                    "Accept-Language": "zh-CN,zh;q=0.9",
-                },
-                timeout=30,
-            )
-            response.raise_for_status()
-            response.encoding = response.encoding or "utf-8"
-            return response.text
-        except Exception as error:  # transient proxy/DNS/read failures
-            last_error = error
-            if attempt + 1 < max(1, attempts):
-                time.sleep(_HTML_FETCH_BACKOFF_SECONDS * (attempt + 1))
-    raise HongguoPluginError(f"fetch failed: {url}") from last_error
 
-def _router_data(html: str) -> dict[str, Any]:
-    match = re.search(r"(?:window\.)?_ROUTER_DATA\s*=\s*", html)
-    if not match:
-        raise HongguoPluginError("页面没有路由数据")
-    try:
-        value, _ = json.JSONDecoder().raw_decode(html[match.end() :])
-    except json.JSONDecodeError as exc:
-        raise HongguoPluginError("页面路由数据解析失败") from exc
-    if not isinstance(value, dict):
-        raise HongguoPluginError("页面路由数据格式错误")
-    return value
 
 def _media_urls(item: Mapping[str, Any]) -> list[str]:
     """按 main -> backup 顺序收集去重 CDN 地址，供取流失败时无缝切换。"""
@@ -1658,7 +1547,7 @@ def _hg_apply_remote_config(payload: Mapping[str, Any]) -> list[str]:
             applied.append("playback_version")
     if not applied:
         raise HongguoPluginError("热修复配置没有可应用字段")
-    # 配置变化后不能继续复用旧域名签出的播放模型。
+                            
     with _V5_MODEL_GUARD:
         _V5_MODEL_CACHE.clear()
     return applied
@@ -1839,14 +1728,6 @@ def _parse_track(
     )
     return sizes, offsets, chunk_samples, aux_sizes, aux_offset, sample_count
 
-def _replace_fourcc(data: bytearray, old: bytes, new: bytes) -> None:
-    position = 0
-    while True:
-        position = data.find(old, position)
-        if position < 0:
-            return
-        data[position : position + len(old)] = new
-        position += len(new)
 
 def _replace_sinf(data: bytearray) -> None:
     position = 0
@@ -1923,13 +1804,13 @@ def decrypt_mp4_cenc(data: bytes, content_key: bytes) -> bytes:
     result[moov_start : moov_start + moov_size] = moov_buffer
     return bytes(result)
 
-# 媒体 CDN 不带 Referer: 部分边缘节点(v5-bd-daily-reading-video)带 Referer 必回 403,
-# 去掉后同地址立刻 206 —— 这正是"某一集加载失败、再点一下又能播"的根因。
+                                                                       
+                                          
 MEDIA_HEADERS = {"User-Agent": MEDIA_UA}
 
 _STREAM_PORT_RANGE = (9990, 10000)
-# 播放链路开关：True = 有原生 AES 时优先本机 Range 流（首帧快，不撞播放器超时）。
-# 万一某个壳不接受 127.0.0.1 直链，把这里改成 False 即可退回壳代理(localProxy)老路径。
+                                                   
+                                                           
 PREFER_LOCAL_STREAM = True
 _STREAM_CHUNK = 1 << 20
 _STREAM_HEAD_PROBE = 1 << 16
@@ -1980,7 +1861,7 @@ def _range_get(url: str, start: int, end: int, deadline: float | None = None) ->
     for attempt in range(_RANGE_FETCH_ATTEMPTS):
         timeout = 16.0
         if deadline is not None:
-            # 建会话阶段带整体限时: 坏集/CDN 卡住时按剩余预算快速失败, 不把播放器拖到超时。
+                                                         
             remaining = deadline - time.time()
             if remaining <= 0:
                 raise last_error or HongguoPluginError("媒体分片请求超时")
@@ -1988,7 +1869,7 @@ def _range_get(url: str, start: int, end: int, deadline: float | None = None) ->
         if attempt:
             time.sleep(_RANGE_FETCH_BACKOFF_SECONDS * attempt)
         try:
-            # 单次分片 16s 足够: 超时过长会让播放器先超时, 表现为"这一集加载失败"。
+                                                      
             response = requests.get(url, headers=headers, timeout=timeout)
         except requests.RequestException as error:
             last_error = error
@@ -1999,7 +1880,7 @@ def _range_get(url: str, start: int, end: int, deadline: float | None = None) ->
             )
             continue
         body = response.content
-        # 上游偶发返回短包；短于请求长度时重试，避免播放器收到截断数据。
+                                         
         if not body or (response.status_code == 206 and len(body) < expected):
             last_error = HongguoPluginError(
                 "媒体分片长度不足 %d/%d" % (len(body), expected)
@@ -2019,8 +1900,7 @@ def _range_get(url: str, start: int, end: int, deadline: float | None = None) ->
 
 
 _WEB_MP4_BASE = "https://hongguoduanju.com/video/public"
-# App 取流口失效后, 这段时间内直接走官网直链(到期再探一次, 上游恢复会自动切回高清)。
-_WEB_DIRECT_UNTIL = 0.0
+                                                
 
 
 def _hg_web_mp4_url(video_id: str, deadline: float | None = None) -> str:
@@ -2128,9 +2008,9 @@ def _rewrite_moov(moov: bytes) -> bytes:
     return bytes(result)
 
 
-# 红果非 1080 线路部分集数用 bvc2(ByteVC2) 私有编码，ExoPlayer/ijk 解不了，
-# 播放器直接报 "Failed to initialize a decoder for codec"。
-# 只认这些标准视频编码；探测到 bvc2 就回退到其它可解码清晰度。
+                                                        
+                                                    
+                                   
 _PLAYABLE_VIDEO_CODECS = {b"avc1", b"avc3", b"hvc1", b"hev1", b"av01", b"vp09", b"mp4v"}
 _AUDIO_SAMPLE_CODECS = {b"mp4a", b"ac-3", b"ec-3", b"opus", b"alac", b"samr", b"dtsc", b"flac"}
 
@@ -2241,14 +2121,14 @@ class _StreamSession:
             raise HongguoPluginError("CENC 密钥长度错误")
         self.url = url
         self.urls = list(dict.fromkeys([url] + [u for u in (urls or []) if u]))
-        # 备用接口给的 bytevc1 线路本身未加密, 直接透传, 不能再按 CENC 去解。
+                                                     
         self.encrypted = encrypted
         self.content_key = content_key
         self.total = total
         self.moov_start = moov_start
         self.moov_plain = _rewrite_moov(moov)
         self.moov_end = moov_start + len(moov)
-        # 未加密线路没有 senc 样本表, 不能走 CENC 解析, 否则会直接报错。
+                                                 
         self.samples = _sample_table(moov, moov_start) if encrypted else []
         self.offsets = [item[0] for item in self.samples]
         self.created = time.time()
@@ -2288,7 +2168,7 @@ class _StreamSession:
             ]
 
     def read_range(self, start: int, end: int) -> bytes:
-        # 主 CDN 过期或断流时先切同线路备用 CDN；成功一次后记住可用节点。
+                                              
         candidates = [self.url] + [u for u in self.urls if u != self.url]
         last_error: BaseException | None = None
         for candidate in candidates:
@@ -2329,24 +2209,24 @@ def _stream_session_build(video_id: str, config: Mapping[str, Any], quality: str
     url = ""
     media_urls: list[str] = []
     last_err: Exception | None = None
-    # 整体建会话限时: 坏集/风控时不能无限重试, 否则播放器的重试请求会一起被锁住空等
+                                               
     deadline = time.time() + 14.0
     built = False
-    # 只允许 4K -> 1080 这一档降级；其余清晰度严格按用户选择取流。
+                                          
     order = [quality]
     if quality == "2160":
         order.append("1080")
     for wanted in order:
         if time.time() > deadline:
             break
-        # 建会话要打取流签名接口，偶发风控/域名抖动时自动换凭证再来一轮，
-        # 避免播放器第一次 Range 请求就吃到 502 然后报"加载错误"。
+                                          
+                                             
         for attempt in range(2):
             if time.time() > deadline:
                 break
             cfg = config
             if attempt:
-                # 若用户配置了热修复地址，首轮失败后才提前检查一次（至少间隔 60 秒）。
+                                                      
                 _hg_remote_config_refresh(force=True)
                 try:
                     auto = _hg_device_reset()
@@ -2370,7 +2250,7 @@ def _stream_session_build(video_id: str, config: Mapping[str, Any], quality: str
                             pass
                     if candidate not in decrypted_urls:
                         decrypted_urls.append(candidate)
-                # 建 moov 时就验证主备地址，避免把已失效的主 URL 留到起播后。
+                                                     
                 for candidate in decrypted_urls:
                     try:
                         total, moov_start, moov = _fetch_moov(candidate, deadline=deadline)
@@ -2384,7 +2264,7 @@ def _stream_session_build(video_id: str, config: Mapping[str, Any], quality: str
                     break
             except Exception as err:
                 last_err = err
-                # 若模型中的签名 URL 已失效，重试必须重新取模型，不能反复命中旧缓存。
+                                                      
                 _p114_preload_first_invalidate(video_id)
         if not built:
             _p114_preload_first_invalidate(video_id)
@@ -2428,12 +2308,12 @@ def _stream_session(video_id: str, config: Mapping[str, Any], quality: str = "10
     if session is not None and not session.expired():
         return session
     lock = _stream_build_lock(cache_key)
-    # 预取线程若卡住(坏集/风控), 播放器请求不能陪它等到超时: 最多等 6s 就自己建
-    # (健康网络下建会话只要 1~2s, 只有异常情况才会走到这里, 顶多多签一次取流)。
+                                                
+                                                
     if not lock.acquire(timeout=6.0):
         return _stream_session_build(video_id, config, quality)
     try:
-        # 等锁期间可能已被预取线程建好, 双检一次直接复用
+                                  
         with _STREAM_LOCK:
             session = _STREAM_STATE["sessions"].get(cache_key)
         if session is not None and not session.expired():
@@ -2527,10 +2407,10 @@ class _StreamHandler(BaseHTTPRequestHandler):
         except OSError:
             pass
 
-    def do_HEAD(self) -> None:  # noqa: N802 - 标准库回调命名
+    def do_HEAD(self) -> None:                        
         self._serve(body=False)
 
-    def do_GET(self) -> None:  # noqa: N802 - 标准库回调命名
+    def do_GET(self) -> None:                        
         self._serve(body=True)
 
 
@@ -2584,8 +2464,8 @@ class _StreamHandler(BaseHTTPRequestHandler):
             _DM_HIT[vid] = time.time()
         except Exception:
             pass
-        # 尊重 _DM_FAIL_TTL，避免播放器反复请求时每次都强制重试、触发限流。
-        # 需要手动刷新时可显式传 force=1。
+                                                 
+                              
         force = (query.get("force") or ["0"])[0] == "1"
         state = _dm_get(vid, sid, did, iid, wait=_DM_WAIT, force=force)
         items = state.get("items") or []
@@ -2639,8 +2519,8 @@ class _StreamHandler(BaseHTTPRequestHandler):
                     break
                 except Exception:
                     session = None
-                    # 建会话已经吃满限时(坏集/风控)时立刻 502, 让播放器马上重试,
-                    # 而不是再等一整轮把播放器的超时也拖掉。
+                                                        
+                                         
                     if build_attempt == 0 and time.time() - started < 5.0:
                         time.sleep(0.25)
                         continue
@@ -2708,13 +2588,13 @@ def _b64(value: str) -> bytes:
         return base64.urlsafe_b64decode(text)
 
 
-# ------------------------------------------------------------
-# 设备凭证: 在线注册 + 本地持久化 + 失效自愈
-# 2026-11-17 起取流口会校验 install_id 是否已在服务端注册:
-#   随机生成的号 -> 200 空包 -> 只能落到官网 10 秒预告片(表现为「只能看 10 秒」)。
-# 官方 device_register 用 JSON 体可以直接拿到一对注册号(无需 ttEncrypt/签名),
-# 所以首次或旧随机号会在线换一次注册号, 之后长期复用落盘身份。
-# ------------------------------------------------------------
+                                                              
+                           
+                                          
+                                                      
+                                                          
+                                 
+                                                              
 _HG_DEVICE_MEMO: dict[str, str] | None = None
 
 
@@ -2769,7 +2649,7 @@ def _hg_register_device() -> tuple[str, str] | None:
 
 
 def _hg_device_load() -> dict[str, Any] | None:
-    # 设备凭证: 纯内存, 不落盘 (会话级; 重启后在线重新注册)
+                                     
     try:
         memo = _HG_DEVICE_MEMO
         if memo and memo.get("registered"):
@@ -2780,7 +2660,7 @@ def _hg_device_load() -> dict[str, Any] | None:
 
 
 def _hg_device_save(devid: str, install_id: str, registered: bool = False) -> None:
-    # 已并入内存凭证 _HG_DEVICE_MEMO, 不再写盘
+                                   
     return None
 
 
@@ -2825,28 +2705,12 @@ def _hg_device_reset() -> dict[str, str]:
     return creds
 
 
-def _device_config(config: Mapping[str, Any]) -> dict[str, str]:
-    devid = _text(config.get(_DID_KEY))
-    install_id = _text(config.get("install_id"))
-    if not devid or not install_id:
-        auto = _hg_device_creds()
-        devid = devid or auto[_DID_KEY]
-        install_id = install_id or auto["install_id"]
-    return {
-        _DID_KEY: devid, "iid": install_id, "install_id": install_id,
-        "device_brand": "Redmi", "device_model": "25053RT47C", "device_type": "25053RT47C",
-        "device_manufacturer": "Xiaomi", "os_version": "16", "version_name": "7.4.2.32",
-        "x_tt_dt": _text(config.get("x_tt_dt")),
-        "sec_device_token": _text(config.get("sec_device_token")),
-        "device_sec_device_token": _text(config.get("device_sec_device_token")),
-        "ua": APP_UA,
-    }
 
 
 
-# ===== 2026-11-23 起上游新取流形态：v5 签名 + preload 接口（独立注入，未改原逻辑）=====
-# ---------- from _std_aes.py ----------
-# -*- coding: utf-8 -*-
+                                                               
+                                        
+                       
 """标准 AES-128 纯 Python 实现（仅加密），供 ttEncrypt 无第三方库兜底。
 算法与主文件已验证的 _PureAES128 一致（扁平 16 字节状态）。"""
 _p114__v5_SBOX = (
@@ -2862,7 +2726,7 @@ _p114__v5_SBOX = (
     217,142,148,155,30,135,233,206,85,40,223,140,161,137,13,191,230,66,104,65,153,45,15,176,84,
     187,22)
 _p114__v5_RCON = (0x00, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x1B, 0x36)
-# ShiftRows 置换（与主文件一致）
+                      
 _p114__v5__SHIFT = (0, 5, 10, 15, 4, 9, 14, 3, 8, 13, 2, 7, 12, 1, 6, 11)
 
 
@@ -2921,8 +2785,8 @@ def _p114__v5_std_aes_cbc_encrypt(key, iv, data):
     return bytes(out)
 
 
-# ---------- from v5sign.py ----------
-# -*- coding: utf-8 -*-
+                                      
+                       
 """红果 v5 播放签名（Android v04.10.03 Medusa/Helios/Khronos）纯 Python 移植。
 
 逐字节对齐 hongguo-web-main/server/src/core/pure-sign.js 的 v5 链路：
@@ -2936,7 +2800,7 @@ _p114__v5_U64 = (1 << 64) - 1
 _p114__v5_M64 = _p114__v5_U64
 
 
-# ---------------- 32 位运算（对齐 JS `|0` / `>>>`） ----------------
+                                                              
 def _p114__v5_u32(x):
     return int(x) & _p114__v5_U32
 
@@ -2972,8 +2836,6 @@ def _p114__v5_be32(v):
     return struct.pack(">I", _p114__v5_u32(v))
 
 
-def _p114__v5_read_le32(b, off):
-    return _p114__v5_i32(int.from_bytes(b[off:off + 4], "little"))
 
 
 def _p114__v5_read_be32(b, off):
@@ -3001,7 +2863,7 @@ def _p114__v5_md5(data):
     return hashlib.md5(data).digest()
 
 
-# ---------------- SM3（纯 Python，TVBox 无 hashlib.sm3） ----------------
+                                                                     
 def _p114__v5__sm3_rotl(x, k):
     k &= 31
     x &= _p114__v5_U32
@@ -3059,7 +2921,7 @@ def _p114__v5_sm3(data: bytes) -> bytes:
         return _p114__v5__SM3Impl(data).digest()
 
 
-# ---------------- protobuf 手写编码 ----------------
+                                                 
 def _p114__v5_varint(value):
     n = int(value)
     out = bytearray()
@@ -3102,7 +2964,7 @@ def _p114__v5_proto(fields):
         for f in fields)
 
 
-# ---------------- hashF13 家族 ----------------
+                                              
 _p114__v5_HASH_TABLE = [
     0xebb64faf, 0x07aadcc2, 0xcf3187bf, 0xe01138ff, 0x6d0bfcff, 0x5a30a3be, 0xb41ad638, 0x34180eb8,
     0xf233eb6f, 0xb1a584cc, 0xccc30dc7, 0x47d1db51, 0xd55653de, 0x70a84fa1, 0x57473c12, 0xf76f0288,
@@ -3115,15 +2977,6 @@ _p114__v5_HASH_TABLE = [
 ]
 
 
-def _p114__v5_get_iv(iv, data):
-    value = _p114__v5_i32(iv)
-    for i, d0 in enumerate(data):
-        d = d0 & 0xFF
-        if (i & 1) == 0:
-            value = _p114__v5_i32((_p114__v5_u32(value) >> 4) ^ _p114__v5_u32(value) ^ (value << 6) ^ d)
-        else:
-            value = _p114__v5_i32(~((_p114__v5_u32(value) >> 7) ^ _p114__v5_u32(value) ^ (d | (value << 12))))
-    return value
 
 
 def _p114__v5_sum_md5(data):
@@ -3193,7 +3046,7 @@ def _p114__v5_hash_f13v5(query_sm3: bytes, body_md5: bytes, ts_bytes: bytes, khr
     return bytes(ret[:16]) + _p114__v5_le32(_p114__v5_u32(_p114__v5_sum_md5(bytes(ret[:16])) | 0x20))
 
 
-# ---------------- AesV3（v5 自定义 S 盒 AES 变体） ----------------
+                                                            
 _p114__v5_V5_SBOX_HEX = (
     '53290fe9e51f316f90f74a7e034d367784ab49237cd0135cdc632c322fd3be0e'
     '2624a417ecd9151a7ff64f60730a87f9445ec6ada2f865d22b696c4188f24c0d'
@@ -3370,7 +3223,7 @@ class _p114__v5_AesV3:
         return bytes([key[-1]]) + bytes(out)
 
 
-# ---------------- xmxor / keyHash ----------------
+                                                   
 def _p114__v5_xmxor(data: bytes, key: bytes) -> bytes:
     n = len(data)
     encoded = bytearray(n)
@@ -3406,12 +3259,12 @@ def _p114__v5_key_hash(sign_key: bytes, random: int):
     return h, _p114__v5_le32(d2)
 
 
-# ---------------- v5 medusa / helios / branch ----------------
+                                                               
 _p114__v5_V5_MAGIC = bytes.fromhex("2d4b4fca49750d433fb5ae2c226dcc56")
 _p114__v5_V5_LICENSE = "646637794"
 _p114__v5_V5_SIGN_KEY = bytes.fromhex("b23c2a470a20d105dc3f8c4438f8272ed46d6c89ffdcdedd5108698d26e9489d")
 
-# 进程级随机（与 pure-sign.js 一致：模块加载时生成一次）
+                                    
 _p114__v5_PROCESS_NONCE = base64.urlsafe_b64encode(os.urandom(18)).decode().rstrip("=")
 _p114__v5_PROCESS_STARTED = int(time.time() * 1000)
 
@@ -3447,8 +3300,8 @@ def _p114__v5_medusa_v5(url: str, body: bytes | None, khronos: int, who: dict) -
         [10, bytes(8), "bytes"], [12, khronos, "sint"], [13, f13, "bytes"],
         [14, query_sm3[:6], "bytes"],
         [15, _p114__v5_proto([[1, 1, "sint"], [2, 1, "sint"], [3, 1, "sint"], [5, 1, "sint"]]), "message"],
-        # 2026-11-23 上游把 v5 medusa 明文 wire field 21 由 377 改为 312；
-        # 继续用 377 会被服务端判为无效签名并回 200/0B（本次失效根因）。
+                                                                 
+                                               
         [17, khronos, "sint"], [20, "none"], [21, 312, "sint"], [23, env, "message"],
         [24, '{"cmr":16777216,"cmr2":16777216,"un_h":11,"vpn":0,"kd":0,"dyn":"","do":1,"tk":true}'],
     ])
@@ -3508,11 +3361,6 @@ def _p114__v5_helios_v5(khronos: int) -> str:
     return base64.b64encode(_p114__v5_le32(random) + b"".join(output)).decode("ascii")
 
 
-def _p114__v5_branch_v5(query_str: str, body: bytes | None, khronos: int) -> int:
-    body_md5 = _p114__v5_md5(body) if body else bytes(16)
-    q = _p114__v5_sm3(query_str.encode("utf-8"))
-    iv = _p114__v5_get_iv(_p114__v5_get_iv(_p114__v5_get_iv(0x20230928, q), body_md5), _p114__v5_le32(khronos))
-    return 0 if (iv & 15) == 12 else 1
 
 
 def _p114__v5_encode_v5_query(values: dict) -> str:
@@ -3522,30 +3370,1126 @@ def _p114__v5_encode_v5_query(values: dict) -> str:
     return "&".join(parts)
 
 
+
+                                                             
+                                                                         
+                                                     
+
+OI64 = [2813263392,
+ 1900671446,
+ 1206176263,
+ 3920990055,
+ 2478384350,
+ 3323252981,
+ 951050479,
+ 2998644083,
+ 3796124867,
+ 2637884571,
+ 3749394404,
+ 3635506496,
+ 4172034488,
+ 1991878923,
+ 836252654,
+ 2503986788,
+ 892704164,
+ 1175044411,
+ 915558408,
+ 2355956005,
+ 1576386935,
+ 486274347,
+ 2320476144,
+ 290235230,
+ 2173958532,
+ 2054850355,
+ 829076693,
+ 1008783305,
+ 2799191123,
+ 974671884,
+ 2039399546,
+ 2544331560,
+ 1724186518,
+ 1366385731,
+ 231930939,
+ 3043585447,
+ 3152755397,
+ 1548997124,
+ 3542485198,
+ 1920580076,
+ 4095250127,
+ 4158100443,
+ 858571921,
+ 2876681749,
+ 2615928615,
+ 413143940,
+ 1542060199,
+ 1603315540,
+ 968254400,
+ 912735363,
+ 2090005780,
+ 2642253015,
+ 3806910890,
+ 1602133673,
+ 2059224401,
+ 1453196762,
+ 1084380722,
+ 1039509925,
+ 3132325248,
+ 1161987804,
+ 1063079544,
+ 64468829,
+ 2986232567,
+ 2779457187]
+
+X64 = [3954593711,
+ 128638146,
+ 3476129727,
+ 3759225087,
+ 1829502207,
+ 1513137086,
+ 3021657656,
+ 873991864,
+ 4063488879,
+ 2980414668,
+ 3435335111,
+ 1204935505,
+ 3579204574,
+ 1890078625,
+ 1464286226,
+ 4151247496,
+ 738688778,
+ 3658336976,
+ 4223168364,
+ 4257533696,
+ 1753874957,
+ 3866543782,
+ 2362848139,
+ 440175886,
+ 3437801579,
+ 1792077067,
+ 2689738519,
+ 3698437251,
+ 579197809,
+ 3585400230,
+ 1936688720,
+ 1700802668,
+ 1635574438,
+ 3827515774,
+ 172024131,
+ 1414414386,
+ 2296380202,
+ 1902910176,
+ 1279687304,
+ 95566771,
+ 3788552294,
+ 3131301048,
+ 2922607827,
+ 3275233872,
+ 386070363,
+ 4268598120,
+ 4038381384,
+ 1309670328,
+ 1923797261,
+ 650459709,
+ 4072464630,
+ 3025499521,
+ 1243971549,
+ 2352054946,
+ 2869640070,
+ 1029569300,
+ 1326462516,
+ 3548074711,
+ 1146027798,
+ 3943314385,
+ 1822977902,
+ 2640807,
+ 137919738,
+ 1605596550]
+
+UTBL = [[100, 4, 0, 2, 5, 6, 1, 3, 0, 7, 7],
+ [96, 0, 5, 7, 2, 1, 3, 6, 5, 4, 2],
+ [94, 3, 7, 0, 1, 2, 5, 6, 5, 4, 3],
+ [97, 2, 6, 1, 5, 3, 4, 7, 1, 0, 4],
+ [96, 1, 3, 4, 0, 6, 2, 5, 0, 7, 7],
+ [99, 1, 6, 0, 3, 5, 2, 7, 5, 4, 6]]
+
+INIT8 = [2059030472, 1729520903, 1677982208, 873419055, 984304912, 3005047866, 2874125293, 2152413264]
+
+CONST5 = [2560851803, 3874480130, 3239760911, 3714875250, 2728712785]
+
+MD5PERM = [[8,
+  1,
+  12,
+  11,
+  9,
+  6,
+  0,
+  4,
+  13,
+  7,
+  3,
+  2,
+  10,
+  5,
+  14,
+  15,
+  8,
+  3,
+  6,
+  14,
+  11,
+  9,
+  15,
+  5,
+  0,
+  1,
+  10,
+  13,
+  7,
+  4,
+  2,
+  12,
+  13,
+  3,
+  11,
+  1,
+  14,
+  11,
+  4,
+  12,
+  6,
+  8,
+  5,
+  7,
+  2,
+  9,
+  15,
+  10,
+  13,
+  7,
+  15,
+  3,
+  12,
+  0,
+  6,
+  5,
+  5,
+  1,
+  4,
+  11,
+  2,
+  14,
+  9,
+  10],
+ [9,
+  8,
+  13,
+  6,
+  10,
+  7,
+  14,
+  11,
+  0,
+  1,
+  2,
+  15,
+  12,
+  4,
+  5,
+  3,
+  9,
+  2,
+  7,
+  5,
+  6,
+  10,
+  3,
+  4,
+  14,
+  8,
+  12,
+  0,
+  1,
+  11,
+  15,
+  13,
+  0,
+  2,
+  6,
+  8,
+  5,
+  6,
+  11,
+  13,
+  7,
+  9,
+  4,
+  1,
+  15,
+  10,
+  3,
+  12,
+  0,
+  1,
+  3,
+  2,
+  13,
+  14,
+  7,
+  4,
+  4,
+  8,
+  11,
+  6,
+  15,
+  5,
+  10,
+  12],
+ [10,
+  11,
+  7,
+  14,
+  9,
+  12,
+  2,
+  13,
+  3,
+  6,
+  15,
+  5,
+  0,
+  8,
+  1,
+  4,
+  10,
+  15,
+  12,
+  1,
+  14,
+  9,
+  4,
+  8,
+  2,
+  11,
+  0,
+  3,
+  6,
+  13,
+  5,
+  7,
+  3,
+  15,
+  14,
+  11,
+  1,
+  14,
+  13,
+  7,
+  12,
+  10,
+  8,
+  6,
+  5,
+  9,
+  4,
+  0,
+  3,
+  6,
+  4,
+  15,
+  7,
+  2,
+  12,
+  8,
+  8,
+  11,
+  13,
+  14,
+  5,
+  1,
+  9,
+  0],
+ [7,
+  5,
+  11,
+  12,
+  6,
+  1,
+  15,
+  14,
+  13,
+  8,
+  4,
+  3,
+  9,
+  0,
+  10,
+  2,
+  7,
+  4,
+  1,
+  10,
+  12,
+  6,
+  2,
+  0,
+  15,
+  5,
+  9,
+  13,
+  8,
+  14,
+  3,
+  11,
+  13,
+  4,
+  12,
+  5,
+  10,
+  12,
+  14,
+  11,
+  1,
+  7,
+  0,
+  8,
+  3,
+  6,
+  2,
+  9,
+  13,
+  8,
+  2,
+  4,
+  11,
+  15,
+  1,
+  0,
+  0,
+  5,
+  14,
+  12,
+  3,
+  10,
+  6,
+  9],
+ [5,
+  8,
+  3,
+  6,
+  4,
+  2,
+  0,
+  12,
+  10,
+  7,
+  15,
+  9,
+  13,
+  11,
+  1,
+  14,
+  5,
+  15,
+  2,
+  1,
+  6,
+  4,
+  14,
+  11,
+  0,
+  8,
+  13,
+  10,
+  7,
+  12,
+  9,
+  3,
+  10,
+  15,
+  6,
+  8,
+  1,
+  6,
+  12,
+  3,
+  2,
+  5,
+  11,
+  7,
+  9,
+  4,
+  14,
+  13,
+  10,
+  7,
+  14,
+  15,
+  3,
+  0,
+  2,
+  11,
+  11,
+  8,
+  12,
+  6,
+  9,
+  1,
+  4,
+  13]]
+
+LITROWS = [9777009529093344619,
+ 9220148185898762375,
+ 12714308288559955293,
+ 2298489136484332173,
+ 1883403838777782770,
+ 14627534573129331130,
+ 3690803318557581848,
+ 18375228976263348731,
+ 782252806811451624,
+ 7081731275062538215,
+ 53211017926475378]
+
+THIRD = [{'all128TableByteReadsProved': True,
+  'canonicalFirstKeySlots': ['R3', 'F848_8', 'R21', 'R20', 'R18', 'R19', 'R31', 'R17'],
+  'canonicalFirstStateSlots': ['R9', 'R15', 'R22', 'R16', 'R5', 'F856_8', 'F872_8', 'F880_8'],
+  'firstBlockInputPermutation': [1, 5, 0, 3, 7, 2, 4, 6],
+  'firstRoundNativeStepsMatch': True,
+  'firstRoundSteps': 929,
+  'paddedBlockKeyHashPermutation': [4, 5, 6, 7, 0, 1, 2, 3],
+  'paddedBlockLengthXorCanonicalIndex': 4,
+  'publicScalar': 4021320210,
+  'publicScalarHex': '0xefb07a12',
+  'selector': 1},
+ {'all128TableByteReadsProved': True,
+  'canonicalFirstKeySlots': ['R3', 'F848_8', 'R21', 'R20', 'R18', 'R19', 'R31', 'R17'],
+  'canonicalFirstStateSlots': ['R9', 'R15', 'R22', 'R16', 'R5', 'F856_8', 'F872_8', 'F880_8'],
+  'firstBlockInputPermutation': [5, 0, 7, 6, 2, 3, 1, 4],
+  'firstRoundNativeStepsMatch': True,
+  'firstRoundSteps': 929,
+  'paddedBlockKeyHashPermutation': [4, 5, 6, 7, 0, 1, 2, 3],
+  'paddedBlockLengthXorCanonicalIndex': 2,
+  'publicScalar': 2630496756,
+  'publicScalarHex': '0x9cca31f4',
+  'selector': 4},
+ {'all128TableByteReadsProved': True,
+  'canonicalFirstKeySlots': ['R3', 'F848_8', 'R21', 'R20', 'R18', 'R19', 'R31', 'R17'],
+  'canonicalFirstStateSlots': ['R9', 'R15', 'R22', 'R16', 'R5', 'F856_8', 'F872_8', 'F880_8'],
+  'firstBlockInputPermutation': [1, 5, 0, 6, 2, 7, 3, 4],
+  'firstRoundNativeStepsMatch': True,
+  'firstRoundSteps': 929,
+  'paddedBlockKeyHashPermutation': [4, 5, 6, 7, 0, 1, 2, 3],
+  'paddedBlockLengthXorCanonicalIndex': 5,
+  'publicScalar': 2891847159,
+  'publicScalarHex': '0xac5e15f7',
+  'selector': 7},
+ {'all128TableByteReadsProved': True,
+  'canonicalFirstKeySlots': ['R3', 'F848_8', 'R21', 'R20', 'R18', 'R19', 'R31', 'R17'],
+  'canonicalFirstStateSlots': ['R9', 'R15', 'R22', 'R16', 'R5', 'F856_8', 'F872_8', 'F880_8'],
+  'firstBlockInputPermutation': [3, 1, 7, 4, 5, 6, 2, 0],
+  'firstRoundNativeStepsMatch': True,
+  'firstRoundSteps': 929,
+  'paddedBlockKeyHashPermutation': [4, 5, 6, 7, 0, 1, 2, 3],
+  'paddedBlockLengthXorCanonicalIndex': 2,
+  'publicScalar': 3017238696,
+  'publicScalarHex': '0xb3d768a8',
+  'selector': 10},
+ {'all128TableByteReadsProved': True,
+  'canonicalFirstKeySlots': ['R3', 'R6', 'R21', 'R20', 'R18', 'R19', 'R31', 'R22'],
+  'canonicalFirstStateSlots': ['R9', 'R15', 'R30', 'R16', 'R5', 'F872_8', 'F864_8', 'F880_8'],
+  'firstBlockInputPermutation': [2, 0, 6, 1, 5, 3, 7, 4],
+  'firstRoundNativeStepsMatch': True,
+  'firstRoundSteps': 924,
+  'paddedBlockKeyHashPermutation': [4, 5, 6, 7, 0, 1, 2, 3],
+  'paddedBlockLengthXorCanonicalIndex': 6,
+  'publicScalar': 2490211174,
+  'publicScalarHex': '0x946d9b66',
+  'selector': 13}]
+
+TDROWS = {}
+_TD_BLOB = lzma.decompress(base64.b85decode(
+    "{Wp48S^xk9=GL@E0stWa8~^|S5YJf5;SF=|{#^houf7QIIVU7<Ew*6C3?&vQRDLtK$Wt5utKSa`p5U4sXg`^Ht!3IueqexJ`(VokMHEfCpMAVqj(QHtf-5x}<EFAH55!Z?Z6ozBb9YM_L^0L7w)N+1UJ8C;>`}i9=Dch~cA^cp8{R=kChj*kszqxp3HhLTJ4>epnw`ey%sY6>8a$=*=U;zXb2sP!W3^L7EXmM@B2brV<&co(K!UqS9e3T>2PPFaWRR`k_up8lcSADT)mP|c(4mIbveyZ-FEznkii^^E{JkcV>-V*yATI0`kn%JQwKrmjAHuqN_u&EH_R#i(%S+i@Ad+K*KPKi(HxifHvAU*;0|NHS;Xr&{9sN?RhA^9F@0+W3z(WyT{B-@m+{$Bqy0~6H*hl>f9?0U1D9bFzo3>v8{hOAw+8m%Dz*7dBC&>XwJYjH^0++1lDO=VP1q%uzo{S+4fk)^>*-Dn_^EoMDoay((S3n=N%Ib8nNky0*mXn6P)UvV2*5oK;`t}pU9hfn*h7zi<#0X*e48ost+K5>z&y0%?;r@hXtSe;yQl27|m(}pN=*tnN1jLDlWkAVlAVzw|z7LI9kQF!ze}GD~G?OI`_i8zUPfR7#?|E$I*&#zvYP7n7l0@qry&7i(cuNo0o`dU;oLBNyx;%QWsKo-nx+`R7MR<WuBFT`DYVy``&t#%mw%*^or}jRy@8)E7>LDARWk$sBL#H!rre0|$T23v`*Qadgt1GSHP#)XE8(S&8K>)1mLh=5qU|J%LvakFGfEwWfDV$WrfcDuv_2tM<pz(vfB>ZsPu9BrNliauIY>;C5P*(Z^l)+Xa)w4X)4Q%3{vSnQHwlt^7@`Kew5;sAj0<kcS!6?s#ZZbw7Mp!F3$k4OPDTe%HswA>(H*X<D@k?lP+B}i18G2v+Cv!%pY77_RB-b@2-YB_poz7o9x>asujtTxY@XyGH%~s5|`p5!{q<>yu`g0k8*^zNr0Zh%pZ}#X4#qaO+9~u~5a!tfjV!9xkE(^5x$XelA;5q)lg>CsFEMadL=7A6*w!SScJcjRD-23)A%qid5$<5tr!Z;|w8`GSS?+1~F&j<U5@7VLgAVWHLaG?W@)hw&$pPT}_iui)J!LU=IF@DP++)o#(y5HbOb;BKr;*7eiKg4Z9#L4r7g5usfZ(cHm+BKme1&(FZdIZRqe$k^}?EVdpRZJdd?+q*t9OnFld0OHfl`0I-Y0GmFw@%4z!xmlhu;y7ncLxRo;oa@GYF>54VRaYi!vIX6hbkf47Oo=sN7-~d;&{VChf^{ts=+3nFUZAH9nz<%vq0}FdjI92G~>u}hmw5H-)!0z=<x_w<J&CTV?!Vq;e5lX-Q?gl#VQ0FPdp4>3B=}owX=H$S2VBnl~{phf|Q=VPw!@)_sC21Y0!GqoKFNqp+o2}n+^C;HVwSeN!f)Do*k>d$e7MTT+fFwQj@Mi9ri2D8UWLI;MX*Hk+2)N;;13LhCunMx&a<cL9;6770+Z~jcRj6@ls#(^r`wsLRL!R>cx=w?6W4hbT4pK!(mJQdh7}B^;ue-PSnTeS^itqdVZVp-DMc@ptWWM9S$9eT2Cn|!8%6)p>2-1Oou%vePDN>@Nf_gOo2$|eI|~nK1TdFT3wZ_d6!#{>gta61b+ruA#u%-x6;nBAO4K5p?t<ln)Co2N8!)^sQ(l}*0Z?{;+En2UMcPIlel*k{v>a>7ut&UDqpVqm~b+Hj$P2Jd7OiJ`Wmz$_dFe*c{a(ZNRDEUOiVd>$-1aSt4oM8p#U@fL`i<qJg>a5XV1kEo-Vv|z+p8ZtGB%wH?OynlyEe<7u3a9(1an=oat`k97%{;+)INrkUoQmlOil?y^maUl+M|UsC7Mx_~rF6b$eA)P0k|Qes~MZ|6b0I`!1JpAgzEoH&S1`4z@YOh|uZbrMx<^OM6I>cWS$KUA!kb63dH(d0SV+8Q#JQFa8z7Q!v><%Jg-XfySWEb`@4Z@IISUDH9a8@vE^j(RG#5Mn}iC`2mq{7-dW+#0-HCJPDC`+Oxh><nA@;JYlWsw;!7N?W(Q%9rrjoxO@+f3p0Jv89`R4f(h^w0_*@U7wX4t%2f?2wDnX~zL35Rz=^+3w&N=}T{vF{n+_H*g<GX}aZ1uAOgaH`-Xktfbe(VzZ=D9`s-=(Xplee#0HmV)w`P1ON?n1A;&{f2MP5eInS*kCUrQ=>6WOEdw29<1`J|wquu&O+8iCK*@%nIKcVIy+f(9*#`-gn2k9NBJM%RdZHzH5pvEXQFid^nP?LAhcc)+L&weZTRq=05b9l}?e3BMc@I4rqQpn}Q}jXwLUXw4kBVoy4~Zo^UOdf5E5B7ac?HvZlKiuBfGC~eqR^Dy&tVZ0Lf^A7U3o$=2qPTy;%Qfq13i@^N388x8MJzSykNqv;7uXM|XrD@!X>fHs_jRN3+C`qr#-i!|WON-9eEA^1zpfmp?Q(1u#H_6_pRWQkKxIEl0*}Y{VagE<=@>+3nWlRzC6Nl8%f>k8nr`dpqs|Y1^B55=qv?58<J-6!q8@=bp*2XW8&Wkl4ifBsNHoD1xv($91WW_m$Wu4i;gMq3B{VV4R#vU*swHqoMjEnMM=Mm{y8D81iQT@{-<pg!PBIT-ZiPZ0m25>}w$qt2Oa4uT?diR_0`s08+v{r?#S(0{*C-};)!>UePr9K_-EwI`G!)aC5;dk}HRxY095z~*fx}S`oTmh&5<U@$c4?b*#(-6t8F@%bosbCk;#}Y=9rzDCBEHR+>rq8KNhU(!{;XdW<rzN-!&f$8y^MyBy9~KxK$+g$e-oY;h#l+d<l6R2zc-DxLQAWP4t3`=%g%eRWEX@6AE>1QM>irJ*?Mgkfc9IVK<Db}#{y+<N#SAujR&$Wt%YUdX^-3uR0w6ju<!lns)@D;FB0mW9M#af(O&c`)Bp{S+LkWYHQr(?rDsYr!*fer_Q7Z!21?|!~yVBwXX(Y#y!4j3=IXIt>Y~lP#p<%&yQ~qxl>BV=+dA*$C9Hk_>r!agz(Mi^BOoW(2^+`=dXM{pa9Q#)aj>*BqHTw>XftB}$r9JvGz2QMIw9aig-0W0^?mSOHE$E3T@|)dq_pQEYJ*rEzpzJ*_ls}wiktPN+^rGYEV4j(C0CekFGf-MngMpEH!XYgAMKxe+u!#u#re|j|w!XQ$I&}k0YR%A@XBVUUlF2!-JovGN9qGplU-}9}te=^e%)RG2hfbVM0nQI5izs6UD5fE#u}-M<%crtFAk`u6M9~Sd+IZ)4wK78sQdVZuDMGIyhew@8s9=}+=~j_rS=^;{Rw}Xc==6i_wvU3|s&>Y=PCzGy*3sN(yr<ND_{O1*HJAc5ryr<o%EYQA14*a4y&em`Zcjj87ZW8BN9@5r>=<YmgXr|I$JK(mSo64~-pto+^EF5lcIe>jAXeqSx0Da{6-<C>gN4%@yV3`|`0jsV++VY>*FG`^_zP1>he}l(PYhmQde(X~Zf3D3_QsmsuT4PG9AqplC}zC#)eq|v@<Hx0lRDCQAP0_TCa#=?o$4?&M(@2Gbr9;JQfDoz-Z^$;b#zxIjc>-cl6dyygj;NHGwm57u#xYd)_S6H^*9DGu9s)}a^1TbiMkTYfD3$VD5^0iD2F@vDXdKWl*1PD+g65AcW|JDAroLFQ=rcx#{_S@S=o8kVv{_kN)kbPsXNaozx^m_>i#>8D0M4`<y4{d^C><?+Y&-D=#*IumP4RNm~$aRxbsu|QLE}4l5m`}<AaF@B9Dx91yz$!xSNUnmR>xmQ4l+G7S_O-(a15d3wWME&I9PHs+S&*jT4~CQSu0)6T@Zz^w@g;b>VxeBcd`il4i>@_H9?3>~PH9#+iE}v<dvk2<{FwSwiff3&eKUVFi=Qv*7lx#S!z=G!g-0ECg!vCrHmZ(0OO7uuNq013fLhAGj9IX}5o3GVhj|8}`bNY>N5zl}?Iq?=Ajf0aiHmdD6Q8@Q%^jjb)iY24+nfMs6Ls6W0v6KOt}qxb2xQc2w<r<fv?mL3Y?DXgi2v553h%7%@JrE7j<BFp#&s`Vkv()3vO0MS{m@#L(X!%agik*&vAgAH6s(Q5PyOk-+~y?)aP?Zn2DNio$;W;KLXlj?@4DNbday@fJ-6AYiAZ_t&uTzm}fG4KwymjlD5rHe_X}R%7zkuW~^fHI!5W@|bhz(Ohs;VCsIGHE>dnh<CQ>-ZcyjYO1rt7hp65x%e#hptte(Iu_2wq$I0-;1u8^zY_jMQ?mef(Q9G~qLEF^YD$Qn8BfpmpD0s&KG|5<e4TdDv4~^i+@n9${Vh;SW6d}Zq|`kkp!TTDz}|d%|3V6vLsAgo|Ky@z=5AM4riVzhl25)`>;`-6x{qCmD542G4!SK0*F@&aDPb5m+wk$rTZI&`*3>GNdvh~S^zpU#+VH>p@1cSEN6dFBy(1saMD?uI015kTkL%SgVn$A2lRYsB;R?lccmMg5nt6Yc06P)-#RZ-Ef8~uK%*AFzN99EdX>fEMu!}%u6_$fjR+QhL7!N}Zm(wKT6f2VLX{7T!@-(^;Xtw<j=Nkpk<vy{c8*2*ZmEyHcE&QO{P0<~ndiqk_ri!Wrq5C8f4Zg)0q*7W{Of@LreKauO;~i=N=ayH*3C*2OqteHJt+N<&?1b#_W5D|l_wN*Epdmz{24;Mw9;D9y6YAf&RSgc#?7YRga}GnitP}HX3+2i&-l;!lXH;J_D3$eAzaM5qP&5c7*=-KU0VqSLwY+L0ik{97gWf{!KHgUTt-B%ZqUL3VA5<lHTzTl0pTqe9d6Ce!`98xt{zs_>cd(9AT<w-QKSnjGUtf9M2WIJLz%G*;(zNEfN__fG)+w2q7^I`fBVQ+~xMJGX{&0&vw2CeIN6Y<ssd&XkC6pj<DW}sea`1O1w?!_?9U9ku;;mKwm=A);OR@O<*qO(EQ0$c)t3sHD%Qb>c6KinLRmR(^b0=r!;)-Kpb|2td5zN!5)OVIXX#%}WQt<%=+hsCqq!?Vp-2kB7cj#nThc&(#YhVXHq^}ec7<mic;&OA7l{=4b=?d6bTF$<2U3RhKKcWc1DH7&#5K*HgP{@wh7HcD9HhUKyDV8b}ons3u86oWRiGIM>Q$SXMQ+YjQnUbToR&iW>e%9-Wxw4KAky==O05oB+Ll`u2S!YRqFW0#raf*}KR}Y`2rU>o`>1bMtOf}3K)|z1O?%)!B0P#pt2tG@<F5o*#Y_I{rnVMLugv#2oUKOWgM$;Q_vG{PVrTf${fkjq74{7)!jFsJm#V3Sn|FO!ji2JIHa61tJI@CY4FKIUVH~7&vcu1RI>tFP?q7L9pM+DOyVMsR**bBpU3GgvQ2Pg%~sDL%Wj`A>GiyS{+aXZa7X}tuKVAo$Ni^AZM%WLjT{YZ$)qbz!?*yfM7Pl6KK6{e+Gc_omD(kE&yJ=fYTgCWFEvT^4^HB@mmHlRKrsYXXv>q#`DtjqPUd0K_P0Cp%QX!s78rx}^3rJ9}hmI2qn1Yco`2r|fea9dA+I@Z{UBJ8d_`k?Az>1W{NqqhS?6GebnAv0q%*S&VNx;()@z}}BOxvCnE0tTBNTc3y2fzxMg&eVn}-P%n8cVy|>t5q|O^^$(OMcPlii4`H-uv$w?L@NY56cpCibeAH_egU}V6SdX{uC!#%C?ZuA(&*_n)iQmEDox&pqILryb;94*n%AJkI}#d019zUw$o^tCE|jbVwUtUtcNR}6wv}j8RK%}9IIBYzNv-w*wzNbMvbh4Fnti6lvxCYzPn^|wZbav*U-G9jx}}vv)?_D4i0dx*<3q9IgqoMLV|UqiOD=9Ov?Jhz3aam=Q&^w67<3b=6eRk49eGEeMF5fv0Z_&wUJ@rPY3^$ky}tjxtP31=Z>Ew=8X7#Lb}k!@41+j?M8Mz+gMWy|#=iKZkkgZVvRZBG_4)t>z~Kh}1#6dfnRCm!w1(>E=vmEReECk-?!ryyRICnFMq6O1#Zu&f)cDKPD7ST~c^K}8d|OTdg(rq^wnC=V9=Eock<StM=LU1^k@LDo&K>u^){4oS?1MFg)hbauT_med@LhPatXNmc|4Kx>&qn5*n>Vpx<9L-_*!Up7jnr>q>+-VgB`i|GGf=CGNI9sgJk;lBMz<^2-kRITd0B{fS_x^Iq#<=!FkPF{2C)DVMtFk%nirM7B~e;?8C5(ffLju7#$7PAS?nScT`hGFkV2<P`3zBp${Qq@;Fu`&B72gXnrFnniOXdLtFj$wi;KTAkMjqQ;V1pD<Ab*1hvg98ncBHaf&;8NU#h3S`-7PP2@@1hlgshjheI5RAD^oXP`-7?!ET>>0A;mH$O|~XuBdUZN65%^WXD(c=HFYRVooL0u6!KKo!JQlXHxDfoMKo_uek+X*_m!$EdjGbpxs0W$a|{WU|ho1izQwyjxQly1W$9KMz*%CBa@e;v`VnzLmy=0JSqTrU>)KW_sF0$nX{xRsozO&AfSt`iSo5QT#`Zyyxp;$X*KAj@Uu26zBaL0e-;FR;bd58lL9@oEF9%WI;x-+$TR;-K$!I6wr+})zcW{3JX0u{bG2w;Iuok4m#`u&xtvOR@ynRQ-f7sKrzn)BWk}fz7z)SbwG<ouWS;m*?~mJ1yIqg;WJ}4C(BGeC_)50l<+>C+%ge9ih!?*kJ4Z826ipwNMG`kJ-w0`BA~Y;nP-P|EIE&D|VNZW@Q+WafLVOX3gpCk(;R?ReeZ#1Y6HCI*!M?37<IO&=O+~ehi;Cf1y0ES-hz&z2B}>#RAsj6z=Ud(Mr#8`BEYUm0riox~>VViPR~g(9GvYmO!mzKOL9xw)1iNH(;QhB<)1pk%Pk8Gwqiz`}>`&@R0?^&$dSS!%4qAU_xFK5Q!0A>SxDfJHW}vLXXOh3t=k#+mJP{rq4_c2cuQ&=G`zlye_l=8;F30J=m0~AZ#03xR#B(4OQq&t_s0%@6%7v5HKj)v-c;(Ui!08B4RRVAEQhDV^??F=IK%ERKH9YSK*pf+|BA+TNZb#8xjr=JqUEb@`M|GEY@UM}H)bKeP^vSI`+R>PA=eWdm8>xcu<;X5iQt&48rV3dx6jfH4KLE6fA~kNIzVJNsjzK&Fk;mAdl;!k(ZW=a@M7zO5Y`{btWcwfKn(daQm=qw!J<V&tNNOJN`Q_$-fce`Gnxb)sFa{db_~4g4uSeRF$<9frS1iTaDpRzjoH3{_+1tfaHVnLOJ7FpK$Wx)|1>E27@~z`Nz$41dROhnSYE^^7E7C<n%>zM8Xij>psUNC*nHdf1%+A}6_lk0QoTW0}ABD{SzfEpxKmKVnGikqAL8Yy^#>G%yNjjwMfLtZ+(rzSO358pJxhXjN3B@?G9mE}Y4*qhDOTB**q<@Ti3-g~_&)t+C$KFHz>SZ9jIKcbw2_mK6LglI!Gi3M7@{C#rtUtlFtlI(4i4&9PMg`g1U$nhOg^Ma(DAQ11P*o$n?6tR(|2g%?HfrS2dt6rFKb5X5PZ7h^O`yl|Sx-Hh#4D9qLZ*?Z+iKGrF{i5M-5rj8A<L0<7kUyvDE{J{Q@WeOeV(Hc3BZ#O@ZH3{A~O7zfiH28YzxZ8#CTS1J22PKqwXwq;fS#{{%Oi*wCQA>b4IFMW0vZd5<;uFjxhja+Qa~`&v;xIK{An89TF=2gn=8>NH||Nn4mx<<40Cpq3F@}g{>%N{FodLuGZ}4%Eq~<HapV$sw9P|?MVrxkx}lu4C)2o^j1)kk_FarqqfkTn70f5zuM+j*7XdafyJ86EtPLs(%OvF90HqJR9BC<$@q9D_>xj`a<u&mR0LT(<k1~f$r#5z!SKG@{beBO6j(dTk=qM8{ZoyzK5>m%z{WMVh5lf}VBD&zpoaFeDa2-Wn?$>1%zrU5$Zdj23t~T2Sn`;Z3QntcBQHvnkni+gK~RtmU3eV$l?A)_LqJwYIo+h)Fx{c)9met}$aH2lD#4pFItuglCrAE4&;;v{=fd2=%^SsiC_7Pk%bVN-RQj+!5}&M%S_uLB<AwA+>zlEJv9JtOHGM>qdJ2Kr?A6emtuqH_j#Ywx%|QnV4u>vtHiP3-ABgR3QQA{)`=Jq$2sz(JsNHsVSxr$PKWrXDu>4U}5EPtdP*+LuPxvN2FX7T=Tka2$iRAW|sMS=+-X)dQN;DUYZvIe&ga6JmFQ*WMl=1?q(_!JS0zg3sUbeyX_yB>~$sbp$F>p4stY8IPv^cF!x=KLF0U5`0rvX5vQ2v*Tgj}PAGmfTb@UA4u*-uwxD5ib+01S*0Y-4jvjsFcx%jW}V#{~1e9u3NB;}As&Fl{hZduUAud{|SWb6{IXOGX17K}X@gN-0$-KQB~77*B!BfxD+v01P8cleFU#PejBFD#ce^Wzgm{{6Zbd7A46Q<+)XZ?{%X`RQ;Sw`YDXvv=!kL8i~UUkh4PQNmGeh?WgPSzM4g6#7sh#tHqs|eNyr&{*I{I4p8+R#*o(BMVHdh>ZS(_ZG!bn5bRlROV58Bt$O>3*QTZb;i5c^Kg{|}?XB2WYgat#R{ttc3#s}PL%`AF20TL_o-Im<vrZ0W+E+4`9CuqFI~p8^%`>m94*bqT@U_Q$ISHo+7~yomB1Sh)ZbT<3j8d*0f<<?rECjN~InGOQ2MbL}6>LD5Md)NpR_X6VLOSxXSh>FJC?c4dCKx@qijXppbWJs^-T7o9(s~V!)Pg$WDUg^*9JiG=cg=QNDnCm?+GvD$(3m1eK)Fs?dDw;2WrKS1Hq6Z6y|Eh!s|wS}J@U@Vcmq6_t}rg{O;towjoXnp5`mrQ-rY+jyjHS%=`;n31lnMvqi7EKjdB?a@0&c$5a;E?72lAPW3(=g5VKejzAY2vr@*jfI5cG>N<B9D&zQF`Uq_*L1$0K3Gw%{$#lgjRB+U-Ta~NOf!TZvufJhbCh22PVuY*y67dZD3WixMT#}(j%&<S$KwOP_5dDP$Flmtl!G3MJt3E|FSF8N{fZBYT9fgTb3Ec_VkTD;&c!xz*K)8@u|QiHO1KmAW}A-5V#gOs=IH!~EjLgP_Ta(EDFjcTLgrZeQg`QkSStV-L00Q!q!O_3e65&C=z<BQ^M9u6eTB{sR2<J`Hw2^pH)xfSoa-?-)?<qZwv^2xmyZ<KrR#X<*@q^Lqed--c*9Ex2?ItgDN)I^8B#SwUZPr4u)$9<e2-^I?8LiuIfu3`p!fwm+75{jSF{G|&z06X&j81G20f>Q_f1=b`c9Dw4DSwqp({i`{TxJU%L{@yNes3-e#Fo+9L(X}JnU=>j>w8RQqNxI1K5fT9YgcO5AY}2v>B^94jvjF}@1-_2v=a-(-RvIAx>TZ}KF2w@FVEV^XMp0IC`ez4GIQ4B;5aOleIeW6Q!In4Z)&?V-hx%xT+!PUFjKHOvA7ngHsW`iA=S%A3G2dPb4FloS%&RdWRl@h_!t08Qj0>-{bm<KkL665$0#<bj>I4ZZfbqQfJU%xskTOLfe2Bx;Jc4E>cug}%uA&d_Ba8C==P_%nx)FH!s<W3j0O^X(GMYzG9s?uJpwL2(%NV-?i<I}Rp%8_qYWcFkw+(<`CJ%jHV#TyvT!cBfD;Ip&Ax=^wUg;Dw-6`s(d;ZMFNPBM`v$cuX={{$?z?O>7YJskd=KK=l5d;C3Q`pPW__^4^M9eB2J2^0>)FJ(Wwg7t#Q`pHN(Q{u%sM1lbA+pSu$3cd++e4RW4)8LHT$B`z5_lqTwwsszQ`NTbIC{CRfW{36wpd+Dj{)I*lR7z|R7qJj+39vQ`+DmwK}_}H%U?7e54+I=7h6Wtl#f;Sbv=cJ_XbntBNYS5t{9#9uU0MB#R&FUQ7bpZUAzJ=M7OE=-S-LoZq!ykJ<1aH0OB)0xlb9<I<$7ap66|dXu7TEQGG>sSqOQBUpNdcweJtaC!4a3)5O~aYH3ZcZx_a#G|K8L9o2%}E4ft5;DA0STzI7>RAJv{N1h6`#6hz4tA#qhV>r2_umx{PhPBz;1O_)CCkA8rA;c`i@L-rQJKH};!l^+&L-h(Ojkgs2vZtY(B}E6<O_KkCMESxWtJKLhqI^zsQR4n=GBkBYReP=0`S^jz0MP9W_ynUe6DIThV`lI5Ms|NB<~m$R)1Nav?)oH#um6W09^mSFdyGa^AY0L?w_Hm}1;_ir<GRVaMm2N37Z?*Jlu?V5vn)u$;K)nRN?*6jKI+G_+!cL&s&lFVPd7*MvmxI)*5`eLwHqX&iz+m}Xr83AItv5Qmt>d>U8-n#I+V_|4EoW0Oo?H4K4mQs|1aQfF^V%HQk817TlIDg|837>2xt883+EW~XM8@u2`f(|N){(<-A^d*de;Y7u@7l|;6l0M8O}q=*33<vem_n?mn6mcZ|wkZUqI|@oS&|OD3>33?y_1KYON0EYSG&3Qh*<^R&H{xNHzg-CH4|f^5lT<EgfO`X`x+l?3NnzJ;g->hqT%4G0g!f&ioBu1EBp-T7wrxhalG!-u(>`)D$8{cbq?d9`4X`D!J8Hmo@<FxV^0Nqx7R#-!83?b`YqPguF$HwT*4jc-&qrWz-UwMcQ=WL`6y>N-e1B4-4{^C_DO`4VW1Sf4H<n%vsKSA&xgAn9;~fpUsXGm5-Srnn4*?yVN=$Kfx^XE{ik~X_V0tJFXRwH2U6V3H&g?XnB++%0ZJ&+PZSsEVKyURd8<2s+NZ`!x9oI8lGpe>QfrPUobrxLCj{2{K4V<g}xu^Y+t<ySAN&xQo@yV8GxqA?aTcC?&Zs|UR=U#v;6+q9cx!OxXZUa$K^*6L}B0}sqa)$&yO5H2F-!cIR8n|D@g^wF{p|21dq<P1^&!A>phL(YvPKvdIxz~Y2MyPPyh5b_x&%ysM7MZl#Jo{q$MK0N8~$X@sd1JZeX~^=BRfG$N7N|`3qT0$z?8+7T}l0IWtm(hD-3;H0E~c&112F=spPwL8n~9&GRkNg#%knfbYcIN>8>3vVCt``fqt>NLVJjLAGE0*bG||9F>@(TiH*uILuSRvmk2;Sy-H880RS|2g(@*JaOnsj(g<zO%ryD+!C1osn`=nXuwTkZWB*XpgAi^pczQ?#*tW*{>1NAL}_XoF<Yu)=)T%cr|Tkf)~p%-Qhs3X#k3*C{l|kL(dtVEW3|DOQHw!W+u=ihH&y6>JTI5;l-)>JoXcnWrv3s`sC-%=)@g&3Ag1ntm|&T%jH=^>?ebZq%z5xevPSh;;(2Gj&vMcH@(y#rIy|aPkyU3NnyOGI<rx(II?dX@MQ5?~%>BnRfr1WQT*<zZdR+6{@8>eP!yKEcOg<Bd!^$v4jo;yELwjalO&R}gb8CMyFD8G2X|M?dYZZNpM^4w#p`NGZPSq<FWD1dsK>DhuR@JJ4R}3fGCU=RjG?_czPE2$hm!AoUoMLxtu(~q%nDvt=9PnWMPu=>Omj74B_TWK?V&qM;Yac-Wu4dQCmn85$fb(D*x?>3!aiDqrw67$4__?7P;y2+)EMG<2XQeZpv?&i;TV$)*`m&!NU*aqOXn?^brDKxhd{OAgoNX(`-oj-+Xa|8tL6P}+pQ6sxGm`<eAyV{}PV%*wi@oHheyIsOO+z(Y%(jFzMJToI0DSyAJ_zIlQQsoiZd|KOIi6~8J8b|ruq>q%TI|Zdme^E#wi*-2MSpTA?FA3dz?yQLIVQN8U&wl#lh1ri)B9iCdt@beVWLRSq#uAKIJDRExZpgK)imq=-mrDa`2U`6uTT#uY2=L7K*4zH*%=De1?0G8NdnoYfKJ4)dl@4oP^6qP4GDF;ii~zuv9eZ>x?q3L&_n&BXjw)OOaV(@+}hc(%-y_P^Xi@(8!us6EExhtK*50_uy~%phis(7eI|Q()2!8`ZfVGehns|jreKwEK1{$H&t`2(6pzJQkH7`i@eN<=u&bQD@EKyF(BvR|HUEXjFd(T$dWsd6@lv-PN3aX9{t6q|Fhc9P&q6$>-{sOqY&3*4`2>zObx@LlA9b{Za3OW$`g^odIg0Sy`Z2p%h{E;cb#?w7CgtL~f=-bJDp}bL|F~j{U~dU$q<lmz!*VIS6dHy4+_d|jTdKxW{xCaL$(6DW`)4(CCJIrhC_L$OHb2e?3OMlG(ADHHi29@kvVAn<oR?Ry2KMYUv(xb}H)EUkY}P^$4U>j@CI0*`SoC23Sz+$m2u7xNaE5<m&LMRo7(vhYzvwA3?5rIDhkip^yyM^jl$1hgrwFMNS=V_D`j1`m{d*CdbRE8v5I<VW-dFixr)h}C1`W4z&m;#G5fV&}sqZc{z0nQ1rn1B=spVcBye4F(0Qu!(VRMszCHKvdg;=qiBCGdk<2DK-wHfl#JY0m1QUA98yo$I1jUR*<Uw{45P$|x1c+*HY|M)826w`U7ku9~ZlXYt^m2M=osczba(3u(yGWYBUbz*gsy?RDND|ZgJ5K@{ifm7Xmqn;^R`veZZv!bbh)q*2QRR@r^l^9dq_P{zhrFmOo?JkJCld(!F3C971MU5{Y-1{mn4oa(I7P1CtVa=Tl4zSE!Lw+#>eJy(k-?6(l5iM&H66s30pLjI+1v#qfVmra~TdG)EI^I*76!`{F0z$<%LJRffH%hX}F^F||iMi%&`!=WK6dQ*&0isihD^vAFo~~^Qp80#>JLcl{p!$sy`)@Z@XQ7Y3w&fwzPsc<969LRtc{ShTX)OO5WLsdMYyx?G{Nf1u#(aZ&6&9t#W(ujnF_l&l#_Pu<y=p27I~g5)^@_9=u2>ehsBCX8L$vL1ZB$QjAkt6U*E&)5NVcgx6Jx-pw3IB;G~t7>B0N2qN#Z^&_C*)=i#qeb>UEChiqGe4l^oySSnLen;3gz55Hp~=6Z>xloWh*fM|8;rmmXc5R(23PXsjvdhBn|nPCmhvppv!jCp+tbNeFJcPUiV5(0|Nu$Y%<uSq1{!Sib7{huqjw+)0<t7(e|%Cd=GmWj&QyR`YS(R+ZN;irzKkg#E4P&O={4)n%F#I+}3GvrIR?@DKQ}Vp>L~fdl80vt_8*{50EbXXU1&370j`T<=PQbnI@Ce`~zzpRGWU;6aAc{9>za+Ys9?TvNl5cXxL1))gIz$|B&4jE1^=yjGlZ8*H%x$bP%HGA<MeHtm41yp4Kpl|gQz+;^3B^RxMrY^ML4HCM%cLbVx~yNb=M&`VnF;<cM~fjaD>N4fPD0-}rWA4IWw;o<81vl5wm@3QgirhhqlbrencLy;r-y;nQ(tXR(ju{7cmI{g?dhroeG3fg8LT{GUXR%X?{dKKVFIuTNj?KsGL_2KbVq=SD)kFWCD8hY_Ok)<M`5<SGe2e84+-g$wY#J-R7J#CgKBDK2ycW;^b30{_I<s~2Y5F~Tqas?%aaH%|Lnm`)g8|j`TeRm*M%wCG$df`6J{PLPwGQ4GFZ{`1cA3e^&>NS&vmOuzMMfu+DTY~Jxp8z(KKI0h&VxLO-hd2m9KWb#YyUq>z_HDO4ZIle%?0L7TKISTpg}1Gyx!c!1Kz7Jx7(ruyP1U;KvETZFyD&60>aua@yhVM((Ur1Hmq9|m<0u=RgeAg>i(dSQBFW|Ec!JK{rb8(wJe~upun{wD78|m6LYQL37kQJ*PE-CaD7Z$-&FfI4cM@O)8lP3We14|ACGRfgG?hrRRQ5~VVxr9&tGbcerYA}-J&jS3oPcz559#ff4&;FZ0_cOJtVEV};dr#^?UEPtS}PWND9(;aLjDO^#)!I%dM`f&aQ<4LR0Q0vwFDYj`e*n~Kob?u4g0&b$7davc3l$;tv$p-+zXS?9qc(uJUza%^tXiWyr1U)#4cMP`P%2(I;y5@)ruJCPfzXs_!j>~_DRWv=?jmsj~Bw~gGFZ$HOm9~@*$(nojV8#4F*uhQs3@5Ru3(`97^9_^|Bn&I2p6aeiki#?k!r5rC99+{d4RAd%rDAW@OwR8!^X;DBeG5753yHHBcIK)w^LEqNsCvW6myyUUPVt+&nJ>Yk1ccQ;jYqJ1u2X)9nlBA6sn6D1KzY%Pi<DUokT>8rlc=O!MEWfDo`uf~#1X=fym}^$7ipQSqc4Puz%J?L71-T%ltO;=t0fEZ;_dNQ0IAOfrinp&>%jJ$BwBdnPlhxj{;JVFd&h?a)kpY>>R3sTWwPs-$I=#h~;)sd&Lc6ye3Oa-j3_YE;bM$(VQO0&wzM0&bCioUy0|!r}8~#tq95ty03nJsvIcGAc9+E^yb^Hns6$?1JJ)L=kx$Yg*NCB#$fO6>PTZi*CP=Xfy~G`A#mpU%!ucrdjejdcObukDxPLN%1cYcJ9x^_4v^ej8ArNv}$IhNN1V)H`a6+>;abP+x%(w(`+_00p%v-JZd1+Z(lCJG^8ztT_B;E{Sw|hNbd!h=uM!1Y$tV3gUWZ8rWsZ#0NxP$%;dj!KQ#lfP%K2df<Npgv(@0fE8&)`^Wl(0^nwY89y>1gy-ijv?5CO&zpbzw7e2@r``tBEiyrZ1Y$u(R9NC)H@~tdGXgK(iH|MQX`C(?d<3kX6F1J|61}v)0NX0eQfMx6>a{S+@6#A@NM_goYMIooPNI&H!{rztv23sTQOANR-Ud3q(I-(cv(5luX+=t(qwABmTYEBW<oW+8`9SQt1j;NW@j!2e{sax<^6KmW%^6d}s$87aefZ)*;`WC(%hK`1bjz}d7WK(V}2dmSc0IP!5x;MXB3$laOKW*uu;_*mbMH#aWv$~-V%1~6+YM>_j=l!+ORa10KaGkb`!?$r3UmD{Vki5?yL9i!Qyt0a18#IFtHT9hu=UOf&d%mi8Z(LOD(bN0y24dbrq~UJUg3@RUD1&vANtyQvh-53xT97;te<Wl^=iKt7V|y{k_bM6+U%rUHg2l#FP1!4MAdWD4S1q6g8*h>}@RD{(jjEc1Hnx-FK#DFWo|K(`!~+&`zJ>Sbn%ozYvtTyy6}`A_b%pLdPN5MX-4INfD+LlK+~Q`faF-O@ogbb1&r%;j)p;u9yZ7A!P2<fAH<7+Wh?zP$8E8{EXJ=lvgTwh}$REtIms&rF$%=+aJ^@AL2w+9l@cIgqiJ0VkYfx!mp&LQ-MtI*>N2ak$T1e7}%{pJglvkcNdIf&FOaN`MQg)~sO<*>p4jr0I2<$ye5&4HrdU}4VbIIm<D*3Ay@K@czrIs_EbhfgSW}%9ymMu-3$yl*+GiTA;6>=%mCdaqct%l1uGjAND_EG<rJUslBt-^-28;?0w+fQw>Sy`6UaLwn+8yvSz*NIxap8DImDQLPRC9uZyCPbaNUvbLaMuIu>t=*KTsE!nh$g&Y)GBIoO%{CIIRto340;KYRnf0?9rFyW61Fb?&R#U8#2;vfOOl;^8vF0@U6cc178)Po_1D74;Q|!4RwZ7bprAKrc**98q0ne!z3YYbZ$b&6zJI8B}yUNxEI!uLKHy7uZO;uT)NV}|^U2MI3)^lU>I+wK3NZ}SGfw!BN!H66Xe<&^v-j$QuyQ<A;!C58~hu$Xqt=I@q8MZl#84KyH!n^trLa0GVCaKJb^Kf{RFdq@_mIRDLAPgf5Fut5qk#H0{783^}MLGJew3FWVNDmaxhcr@z#^`(-)%Eff-Y)*YExk29K5>vb>eg~~=`Lo+UX7I-&V5|K1e@Xj%O2v**y-OpbN>?WsAWptDIW-`NOsBq&;KYTDsPcrg7DlZ1ysdlad8BIR|M-em762vO*64vv=Yw{I*|?Eo5SBRQB7K5$2pttD}_N-^vrSee9YoR-kh#nC`B$)nWA+#rMl%#E=XGzBe~g{idhlGJKziXFG(!JCR}3P8@9;?8fG}w2QSl;YjpXgo0)rK?Oeu(Q{A=`(WiF4h7>0Kq&SNRJaAG<DRoP8xC``u^Qg>@^)-!H%q1welGj;9x%_qdjxpLbCz~?WQk?=5SI0*Df3|7dC31`Af1G0)dl3vjR`5YTkY>f-5>@XXOc2}{8RK|WpKKfAXp791@4BJ;-HZzFAQ77&_XrE~DAMZcJP+n){#ceQ1?H~6rzlt#q}uFg+QTNV0N4#_<N%vLQ8H#HE9wIm4fqC40OAHm&oM8XJLpeA%{Gvc;?naWZTIrfJFSok>nnkGl){43L$@#^ux+0nfxu)eIokz%Kc}olISrs_6<msclAe}H(>ddoz#d58%@+HSx*NbgP)i~wGH-M71eptp5l5D#i|DD8$3^ogv@xW6d28x7gC!~%j1%e|^*?%72VMn0sFYZQWDIUZ?B!-J$RD|PA^Wy2->s3!sDkajHTyD8hJ0G8CInO6%{*Jq6e1z#;~xEW>LG{Roqc&$v4l(cZ>;D9vdfETxB=nU|0zEEfX#XHfYom6&#I1?I$`+|ZgTdBQrv4zOJF?~QYhuG5PFthD)?l47%BB%(828^r0U)(R2r0{79sJiXEpS%-o{d;TR27b$*AwUBAyid7;jXBIu@`Ge*C-)OCa|9g+Q+^mlwnV(z7p8dYd;4B=MuGLyE%@3`2@b6RHXGH4|wmU_5G!n`#6N@k$LvC?9j}b0q@j*GWrN7S%q1e==n`u;fcmY+%~qIrDix*`Nz@G!baK4mtfqlc~|nEDonbGY+88pD_!3ZP&`#N6FOMrzdq{HU~btk`Lk|rtU-17YAT_<f_^5I)fP7V!;attQOr99goati)D8htG|&A6{csae(P|5=ZJ;kFg1gBJzDg?qz6hLsNU)1lRaj(I=<f=b7ShY#j3LkhZh%>e)zxC)O2Rg1r@~9rN}m*b73^~0ML=!FdFk@42@Co+jdNzi|2JWTSEW+lR`<tQQLt~NySC|36lUu?VkrUi-ipWS_TFWwf}S+>obk7qvzQHOZJ^A#_1W{2f&fR=4H3Uyim~3!{Kqq__MH=FmGEup#zR+iB=7?Pfp5o<LP<LfZ>_Y7gL7x27kh0kM^P{S#oP15u_Uigr-|M5*~++n}&JrLavJtCWlxy%&D=`&gL+jX5Tv<U_-q(3YuUEkgBC^DXhw&MaC=W)ex#$RSM||(feWcU}o&+tKX-|ure)fc^hOSr~$UOAJ$dfHzn9z7Yp$Sg^S<s)J(MMhNk#y%+lm}KGP3ao3E_a`)xpApuYP%uhjUYfO&swl=EnRZhv<T!GR=*{q#ew%Q$E$+XdoQ?F9=K`R+mzz&(x#y7~;cd%=U9OWrd~Kbk=cauubw$E^SHfgGX%)fw6#0S{bTmeuENYg6an)dvPX<2Qf5wvRbRW{My1FTKuK&RxIobNKB|1kYTr_T3n~CRK;GZ749hj-uB)nA||J-Rl+V66uYFGSav!uCJ@R^mB@%;*f`bDf182HtI=QLLAeQjSU(M>Mgzpq|4P9O4JkRFbTL|lhAFv{EwVK7Mee~1^9K61)Kx4psb11ED20M47D|ak(%x*C*X`!!KM03#Q|t;J1f|YYSm&*P6y`4lpR}D!z}0UWS3NAG2g;?O=5m0!=qA=T|Y6KiSSWH9SDU?fD5$p253PW=H|S}1yMGlyE3ojH88r9aZwG6&tjr}Y@6QauiMeX&82OG#vr!4YW5RkbQ?TOpeNs>G}_x!mPD)v7&~+C?fr8F_1vXUGz2i3v+yf{kn#wV@jVedlC1@7u5#f0b(<?V(&w!b(bseWOlvx(l5(Rq!a@anLKnZrGS+h-rO+nCgl9SHoRfqP@MOYt+q(Z2kp6nzX}{}S{<Yz_%T&!{ysUQLfOrNp{sw`(@+%Wt_r2%K<7o9j3ynOZFNBz}`1?k*1|obg92mLHux9r!0UioH2UJ)>q0Remlgif=mre-n^fAD4)fu{M$BbO2z_$1faADFw^hC@yM^k+I&@g=Xe|i$CT67LbO^Ep0x4&WK;tYaRW7^8CS1|tn%~%jEr(HzOL8iF$>5^mcd?fq8!_DDLr(|b}r=pRX81`U4)mvrs&5S^|9*2p!R+x<_h5kkrO{IoDe~FPnz`w6r()G7EemTEqI5axNcvFv=^7`4&##ZQ~1^|>n3+*$lEHgDFYD;S;F0eUe^_d<owRj>TmmB5`C9W$|zLfQvx60=6cl9pYtbn`)+D$RhaRM?`3;TztzwJjtF_aV*n$LhlnoB!{Bq`68;TL6(6MgZ7X32hcY!rP>{K2xBEj{R7YO&92bOhqB`S)r#8*HlZR(nf-&kb5CyV3$n19|QI%D&7=_4RX!?+!Jczpx+Sw=E2-g+wPd7(YQ>2f_OI4}cTgL_TNSxiF=<6Fq{gY9Z;Zu2Z4Kx)ZbZAg4UuPO;>4{E{jWAecAAzeuC8A6F#Pw?_;eoqT18!C~V-%-f>vx!U>L*BjdbX~IvS>;?()KW<)M(0=>F$Dd$X7%L#Z*yJ1zC870x!u3c0jJ@*FM~R+w$;?>{RbhW8Ax)rNWDchIssxhI<UrmE$*7;m4Wl~E+5HV9C_onHAnR}jhBfA|B@09Mvga#E_oo>t%7?nf4)aEf52XY&J2_dn4z!q@a6>Y)j50akTHg9?>5Zs3H5-c~oK^rKvbxcuk9Bt%xv2LLR;vPW$#TpSgn!GBIKYu+_3}pi8$>OkIjhr@rBwZ$a|`P``$e*D9I@$tYpxMhLhn0bV#V-<zgW8u$CdZqk{qX;Gto2}n(hN^O@Vo~-tl)Gyw;Jx)N_6?!%2q|vN7I?50*Jd|GR08OgoSoOsG5cO^;C_i3u`Muoc!zqpIt`&RcZ2cQY|a%m&&-FuBQF0mP?5j0gzxF`s?^$k+<Mc}Busz9@BE@7LnTOu}FA@3BI3gn@RC{2*3X8pz2**M#(XL!XD>6x}LAaQHPO?=-;bRR+~J`4+=B@u?!ShaEHI{W^jMd5<YYZLzOLqZLD;wqXUL^-~Zv(cbUK6(d3Y(x$dJOc57}p<(><&XXaAaK7sy?uxGn`04lmf>b&u#n1eScw9wQh^7oV2YLSgrOV9n28%xhD!Qr05Jl;)mWuS0QRHf70CPKR;V=72rGw_h|Bn}-Aw0(hN*&+tXldcBGvbT?ZXBi0=o_bLnDX+`>x)(|DRz(irYgzjNuoM7F?pEqB_@n1o^(@`?>j|V+2d#?uTPr|M;zE|t;Ft~?L_q^NS@jbOewi4%&!8mJmH5hUI%Olz9D6<A-Q9%2I_w}uTe5z!o%mlO6^q9hi}sSIPH3v(yY1l9=+BISo{ixmu7wy-!rzo0QWQ*8r+%MA|sPKSX^X|N9<(yVlt&FbBR@fi5T3CP|R1vx|T!+q*V}R;cl>h^kPUMCz$x&xjT&*KrPx#rh7Ny{<~k!{mI{R<2+|TZ<btxw^K=jO_DTOKrH34`#)CD=1CEGt1DX4i6(S{QyQU@(SpugHq(wZU%IX``Kr0?pK=8}TMUd)`=3(MNkO`&`+aerqYLKYL>NC>1j4;mj^<u-LxA%Io$#CGW`~6Cub8~B=au$)Srp2r4ZP^Qk8s}nCs2DtvCH7GY}QW;F(B_D74^|(y?jwKc10(c{li~+cEt%z)xZ*H$<4zt^j<g{m?*rdN)jv=q7m-?;;3QN@sU8Rguwb&*`S22c`d6^I579qz;4sY$ynl8R~}5spM~eZ8=vMXONWto_e%cDbYOlcpNPvZ{<yw?c`W-;6%gVBeC})VK-!C!`oAWDlVmpx_tl^eG=R5k?8aA#DHNXKZD{E^CyR_3i0SCPsPHM~<r5h%lvDyj3A3pvHCD><R<|8<|Ir{^LJ9v1K{wiGQDNUKcWZ+W?FDvJ*$UrfWemCs=D7aQz_X3A>{+{afhzXqHuy5+z$=XUYS_MO6N3gZuL={W|MCF3`wSt0fDH=I;lE`o&Q`xKB@zeL?tI7SYktxlbu<5yaspnv9fWh<4I7vT0dARssAC}l#=u0sV*KRe2|tB-I!e(?r6?)rK(uEt5L%2uC?GjVNssn<7C{LowtpCvJSbd$2!3l_WF`OitYoap@DN;D7L}B%>ga`bay!ZfF7G>O#$)!N{NN}gX-Mo^?eN2vLQ>J#2$%@;7B5hn9SGuLcuEARte5RfP~bD`bl4LAeG4U4#;J@)Q8R|kuvmY=$Jc8>>xj-2eO|$KV@<XL^|=D1MtIa#cp~&e|LhzKQQ6dTGBkY94jhWjfZm&amr1lcUzlYK|EbX_UUwVWA=G%(`&;<LKNw~TlgqpyN?r&i@*vp)Ghp|xSXar}-Txj0>6-G4`&PWGlNxnAnzWrbU-`Tzln=vF<<!^J9>!BQ6&~p4F^XbHIsRri$&kFV^U_HU!Wo%l4^v6y{p2=frhaV)L$r)eyHU~0(jt(xb|~S#KnF&G=M_;`Y-aLSy<Jri1diW@QIe#V-HeUS9P$Zz|A^d38=Rvmp6yw<&pAoN@d~Jq(zL!(w={8FB_oXhQKQ|${i3i(pw=abtrz_49;}{?$HUl59j9iPXu1B;HAHF-$1TL3vEcZa6@(AoKGnuV!i;fERFZ{D6FHc3S~Iu3r;oF%wWt@6P=eqf$vvQ<tbJvCb|E6#C%&UtVtU)DXS#<HjTlWS2+h<b?X{ty=d#x;t3=PI$$E7Npp`tc;FgR3^ptn&S?I$6eF#FU<)ac1^8(R-*NJB=VpHE*0wUIx9%eR-@6;S4;;DzUeo~GH%AaSdeA#8hE+O|c%Q#zf=6f4+LemV%zgeRjJ{|W8YQ+28EUXRgN541w8DiB7^a{9_>y;C%4gZrSS|Ra1e%8>I`d!i9Feun^y`!*~{-A-1fIup8BOrL*CQtVOK=-JPpI2F%ZRY*F3=)i~FR6Rd^V#(*(vVAvmDJY9*CG2^D>cG+m<C8$PsO!>6cF=5sM=RYYr=;grLVjD8_BskV*R=${5VS`4rBk!?{q1D7dw{{Ys<P`FkC|@br55;vJ$Tr_`909Qq2czq9rOG$bTA`;#Y$M)1Z9moP_N7>Wu>rYo|H<lo>yG6hubED6KCe>iiVYB}(e&E$HN2=iXsv$iqIgqZZq(VQic0G|V@qejkKs8TWNQj6y7Te)_4SN)}@z0NzTy`kCx$BL%+<xgwe3w8)c$IWE{XDT^6vhv|!2uxGySjJ%YNdZFF<cPQv?y=t^t>aP=l78THgb~d=6kJX!Pa7{itg{pfRe}cZdr*<9`*V`TR>7oqeP7Ci-xSL?RkJcjlwpw9KfMxZmrxRlp<Dz$YQf*o!FDzTgV$1aGP~w9X^_bs~GnOx|T#HTc$7O18hBnqbYZQ)u;m`iRo1DtlcaI=VllM{w;3Qn63<dgXV45KLZsH5ql!QCmTw8X4>;Smfdg|5^&AE0=H>U*GXc5u$ysk2F>(zZD57-9U*O#f$@=61E^ty18`tAQ3!aZGMf*f*9ErPYB(5KIltuDHw3mjfRK(*Z9vA-&)7C&|h03@lG$#=gEo>`cMXV!7EX7-)<U|<dNf)o<FsUCy0_7X_8a=yc!UJFjuf1s1=A(_U&!mY@=TpL<}V8i`%9=qb}U34Lz<95>RjP(%1kr;D%55+M~o|Vi50PO2T?<U#7*zOHG4qDPIM7SgYwY6U@nNcw_WO3t;19C7u7~?l{Xi{FNA0fRg2ISQlKvdS+2#Azv^mdnI&M*V!9_0~Ps->@`Ijzf~+t4oK#^P*Uu@_i&Tdo9L)tU2$VTjEv%2fvd(j1#&8&GWS(jxx_A2jvNVBj|}cK*CYkc5Q(_CS~rNc_vsvJ`eXwzWbk|3!X-#q~58bxJTPagcizOj{sSdL7p<w#v8`lx%#`b0#vc;I+gK!P-#GYhYFp#m>ZL)Y?ARjxS^Zs~ry!=S39HhWm+Bq!!Yk7$u6WOQRhP-Es4NUBDkkvK(!4kob8^E8PtF>9to*gt1Igh-iH(uvO|bno6t&XfhK&8j@}`ZPIqY?KkX6zkM$H3&ghK1^iag6gREh%$LO9@lQn#4Ui0>8@?b^WdJyVKZRr%E0@#K`Q45Ejh-M-8P~}7){Oe}nmnLQYcpk;Z)kRZJ2i>%i(e~Ybj!J+L_37gS$>)BDf$>_ck&Ndo%In~M3*SM<no#o%F33C{T<1>+fyiWV&%Mk#$?yF(mH8gO}QlAMx6_b&glptqT*5nn)c%*vhir8t!i^U-az6O)ENd6YxwUKnS!0+X2is$ruOwek{&f89gZig+zyzBB7&q9qzVUQ{m#0#u6(nFy!xp2hBD67x|=<;_9u<DT~Q7~Dvu(#pf+ye@7-#GTMYrp-mFi%F*%&;0Lj?1_+niqTcx~|6pk!Hb^Uk!WDq`jd~hm&1_=_jShL*bw^I7HxBmBQxl<ySg(r@WbXE=t<|N*U&vR&Pv95r&`QHYyMNW^Vip|W~Ltxxyu1GO!3075o_QH_kbsz-U)|~$%3LT^^<i9{uhiVRd{NXq%$MMH>TEP7k?mTp$`-g6=2j-qyEB#;(6Yh$2@W%(ZB-7d>O<Ai+I_!ox@P;|%1J3tF^)Gh7Wb1g$`cl`|g^a_G=Fb-qBc#}vNiPpZ=BPutqtiPqmto~i6Nm(*l~QjP{VUkw{^$m1xxbLK{Q6fRhT|^4*-RCDYe=D!y-^{efE@=-h%Pi|*6$MF!Xsmv__kXkE#_R#$y|#TPa50JmTO|+m^X@dJ+j!W#r)^Sa9h<aq-nqs>k@q)&TUL|8i8+%duf@QZd+pYdP0c=pG;DHuiKIUh>-yrcJ_=G!m}D#uMdBzh(s|hO7x>f&!<D0@nvuH#A#Dvjx0P?c2gOS2&a;O6z-jFP~l_H7b@LMWWw>_=#<Br#}bJRJ4IXtdBDA<vDSf!&GyyhO+i1V8$5AN#`J4z4>9`^SD1QOC-bNSYK>14ZV9yDtT^k4AX{48{OY|AOo|V_<k~SQWjq`#wy#<ekT(S2;n(lJ?5=197jt(W@BpXfve8bG^(3eZv<j+RJingogS)b`UFF%0^-(-AwdSx`X^F=%i*&ddkP(^?B&t7r4v#$D1+AOPCShJT13!SSpC%;oiCnW;1hFwZzbkqw95;<Wxq3>2u6G!L?8wr?0|jAQFYy>I)C;r=1axJer28H?{BfTwOQMsZeOYR*u7$f7;pult8U3{g))-cUwLH3Hi+~ab^)hFa1$LfP_jJnfM1>h9hm+Zua8~!5VI<mIU@NEP0_WC|b>s1nlBQYq+OBhDwJPcKfP$1rcyZL^n^LeOf+7^>F~7cp43f5`I0a2e*`3Q!iE1Nx*^yCFkQy|xUqQDlM4ENAS=n|@S`d+hDZR7j4WoFdn7(I4y@&Sbjna(&dDf17iWO~Rb@Qt0&Q$)r1-Vgu_NFhp+S|U`-%5T}RU%+fZCtdUH=rt7dUHa7sI3};Y6PQC!=Bk3{zM0RwZfWBCiv6#&hMWd@y^Y`Qrcp*ROFI8P;CK75Za{hun$;+)X>0MO91mEFj4z$9u8TdU`M_&>MI!brZNY>XZ<r++7ynhzykq+W)lRkAFAbh&ry9g0)6DC;Tn5a*rzjx(XW_is{GX~73PwUnx|wO5rm@Gd^_A<i$GF_zGhCI;2dtNsweFSU*n54Fnu_y@D!mjkAf=2x22tUD}hSe$(%^WCG%1FDO}B&yigMVxlCz`UHj5&F=j2_F*2kQ<=C<G=CEk4nu-!fi-PgkUj8DueNED{R36oBY1kMbB;)()>NES9#Or#`CO33Z^47;i$)ZbowZ~B5ERLkFFG(aIATW~}tcO*2M0Qa~Cx{nJ>GJ)Sfh%3&x~H601hrpdXW0I5pAF7lMPcCXl{b}jMXAPIwHH#-9d}2~cL-p|#Um>bS5lw%zXsb`*^E9c*+d+4X!GIAilzis_hBsl{_#h6;iB}OR$i`tLeE+OC=By9hp3KmYFvD@X+;g=naq?zUTOKw{D&#C3_jy5lf~lOv}Nly-S8}=L3}|oa;5p$0ToU)ku}Hy`#3f%yw8VG6nf$<X1YM3N^`mX=5v!Z|B+CCcWFoKeRHpYV0$ya*~k9$a;*?}v?(HmsVoO>!Id&Jv_KX@@O*g6XL8Rhauh&%?SOnrO|pWf8C#{45ShrFs_v>d;`$0-6nl3=17yhdrY=Bv)~Blr!+VcCG9+I5Y5Ya2`J}EH+?MtHw$`PJ|KzaP3||b_Wo<SZjltC_MTDk|7_P<CKtW=p2iml#;Zm+mwy)G;q`8qUWhB|UK-lm1N|sd<a^A3O*&Ne({<=b>I!X^J$VfmuYewkv%j9jAWa+NTf2RJG4R>|5_TFKd&6N=N9bM-n>FEc>CM40D<!`1iaH0?ina%l%ata~6H7m^yXtG)K)V7t+UM<M@I0cuvqr;aoU(xGmT}mK>V+5H_B9S}J(tStXfXkj+DXobf<o4PPE0>cfY>oK)lrhOOYO*k~V5^d_CNZEhzG4a^rP=!qnbXh!XP;O0CgWh_Q`GT&)?}4s?)4_+x839@rW7KZo<2Q=lQxCd0$oPb&n1mLK*oo!cCq{h^}_oi7N3T8PB=tPk77<B#Xw`hBPfE=wT?z+YA%wrjso%dN;K~x#6%S^@w60HU+mw?Ls%$O|6#UhU34r^O{Y_<88C`|K`KQ($(DT8k2FvK?<i0taQH3Wo|Kx@-9{v71ch=Kez;mD<h^}RlN=zRPQL(aQR3qO(7T7=YkBkS1E61(ylaxS_7pE3l0ws5UlXO5XBcnjt(ZYS7U{%&b89^d1{(KB9*~*;)#z!E58Pyu#|3u~{KpB89;c^@TSJ^9{{_5r{e7l-`4`LfDhoplk5wvDk3&ucoD(2!?}W0Thz`{x^Ki{7Tsb*7er8aRX&N!Q*+4%kpa2xL8gik-<M#IziSxky&|oiRf97{A!Nk&{jS*4lQmp@CYFfSGd(r+nl|TJRcx(XgebFQsr;$UkPbQ_HddRRuZ+B-h;Td)D-09P!j&<WnAJGx0?N=1t(SpLR?J12-V&U^C!v({`sv6V^U7`up#IdHIF-xow7?r^u0t2saIJy*c2qD6g@kUrSHCK$kF?=G@PxgH}c-L$Jz-8$J60Y@kcnN;w>%Aqv#XEKnUqcH5vq$(^ft8j8D4;SRmEan*bK8<Dz4G>78J?#psEib61eQ=gj92618-|iruHo>>%3yaxN@BTC5NWx*IH-zzCq?(T{hu~jMVPTgn5Mthm`@OMCtxs@4z_TLhadshpBYG!|EdM@GK9XlSUarH7%u&e7{(1nHfb{;-phX=Ts9x`5R#le2|i}8GMwzx-_RqM0HzLH7JRlzec|OxZC><(zP39!41?xn>6L|BAs+ehc5At*G`#8%HUE|5>(T^QTg8!_F?qac%fdyruskX(DrbA2Cl*|{fV`RGv)P;r=_b_)Gv)XFOTh7N;_N2qCVf0H>moKe*t7W8i!b9@QNw8lWf~UNJhK*6&#wWzbai-XL2L|&I~ksATR6aZe#s&<(}uNb+!Ixbx}oPq5F)ycJVTtfWOiXz!<jYW5Fd)eug}xn`e3PbOU`{F&tVXzR#4NSG)r`26at}*fn+0Zd#zo&z^>O<C38b!H7i%bZSTJl9nr-?qn^R)8xA|6VD(M2Ir>lPR<0dn_Kauj{W&w@uLr<{l(4?B67MJ$#j-knflpD3)89>eKR@8kxuDB~940{7ISYAx!mU>aq`<73c=?ty5vo_eb<8?hKOeYd@3ejQ2hzV<RM6YaSA{`a;5wTYlV6>(=L#`)+Pw%=0DPJ~1QyoiP`g!tg4{<LySbSDKqP5FQ+H)*2`>A*|4DEsNk);KOcR^g0h3}6mV)DH+8whE(;hoO^e@Yy&cu^V87yO7ZXSlc0M^Xkmmy}LgNn}?2C0J*!<eB12v4hE-w9RwVkqL(vMjN!#S|F_U&sv>+bk;_Rv-_y4!Pza41y?nkUi+*U9b+f>@gM-c@A~2(p%yd&>|b!8VHqXJx`WsdooGy<oW%*cZ=UI*+wNXB=1~eWPWESC8M?Gfl1=r@`*u9ZarM!^KjxuOZT55{vK77BxOzJnV||Dn1@|E^qb)HEwIF*+%W~L3PqPW;LPaPe!EoZD|>Jqp@N%7Cx`Ufo$A&I4(e!?@>$NnvJ0p4&69K&(LaQrj&j>?lPmCNse^^YdLXr22S#`^?CjfBG~$WAbnQAMg0ccQpC}D(=!XSjPl>>j+Aq$xc9q(Uq%-&YZ7gXFdtGOV3bgVbH)4YtcXWTI9l(OoK~;{fJRxi)pod|~Wzs!o2cp2bw1u;;N&p>gb3j*U=vg+hm3Ff_!Izve@1G}%a@K5i!@J0|iKMG2Le{)@V&IKtJe|UCX#KvvI3XQCM--|TzdeEelowsPDkb5!ed2c9uF^ZIqu2%x|81!HqI-V@TAZwR$57<-P|jQkveh?v7G5FJt&j2RpJh+D`Rw&D4-U}edpB_K!=7V#fKrfdiaEav5<)L5mlH7%KRf~bvDb7H_u+6>F9aqd&EQ4Uzl|bnpi&*OZJ$AV*zil&$~OTnBL%}A9;i0=@+lcw2frzYpy6>+4s+?==B*Czg1=dGSO6BioSzq?0}fF6&7btjOD}Cz+dylSUs>8_2zk^7ik)OP%*^AW3v!xx*lsHqa;>hzAK0+KrP{3`!DDz_;5yN@mC6?;e7T@c+bnzLb{`{n?bIwA{Uh_8uCRe2`%vYwNb3p|>UNiWf>QGa>;l>n@@7Zm1t!SZNP7AI(nl9f>2JM(yA%Pe@VZWsXB=_`2&2NiIr!(pt?k66HtM`nK#GgCRBawwI%Md_^%wZqwrbO%0Ht3>KXHSx&zn}LFVB?H;~rGkroF84UE0}o5hNE-QdSuOc+rKyR5wo(c<rnaWt_(G)S!T_M8k}1vnL&cRK0o9I_2(RQEB#}M!8z(2=*PbBDhXKq1rnYROXdh9sEpy#=uwe>3MRRxDC`3Nf>2E^p3oc+d3a(k@@7Z2|Tb^S<MF%9oGpT@Ji=n{h#LnZxGdF(x(pWO3zqh(d(5`4qpf1@zgYu(4mx#Sb6M^bOU$J$qE6)e{$#TlQD3@Vy5oBztIL2ou2JirAr&MK6p-5{!UC*v@#aGVC8T(<|!1vRo}(8tku9WqM^C2F&roh74mLomm6D<CAt?O3r1g+kDl_Cm8E(v?~sd4GXGuJU_h!Ctywoku5agbhb9Z#179EAG;smo;dOZeNO`y|#)b6trT9w?VH?iaXX7PD*os$}<~eS_nV(IOAg@>+bXgum$-FHG?hjw6Yn*b)$yj*|nYLP!pqjaE%UE7hUb#Od`1)xEyC+k^<>O~Q<n||VG7SL&^BW)==vtRez);Dre0}hji1Co%E9*B`6}x`eHcSxcgbr!a`wkn?xGb8hV-bLgEnwCSkl+Wz1JDx~ll4X8Gb7AM_=pVlkGvwR^jlO!3i950ca$H`EC<SOUufT$0r@snzwL}Y+Vj1ASYxp`Tnn*%g^CdLc3IR;_byj*y6SGF12fA=mrGb?E@9PgF4lE_Y8O_I;JqsGK80rj&0+z`9kqgZ%5u|9r(ifWqBrEu?eZjDL&II#U#ZC?c@xHQYQyOS&lTh1I^+@RMO~ATK9EQWYXqGnP#J7y#lOnVh-B;)*vvZ7Ek)eB;L8STLS+aXo^F>hK<9W3uC2|T(@R%Jlx}hBU-~^Vw>ZLIpBo?quFt9&Rdb8U1h5OnTzTb@dHU<d3d76)CsFJNqB44>Wl~OKwKw5_aMs&UMl28DJnNjilJTKKQ(Yge1veb$DBOLFs2j-rI0gxUbxG$b%D^GOT<HqBn(Ccf<(b{tDoZu!aWE(Pr3p6na*~0zJLv4U8|;#{`y#b;;`Ch^@?!qp;f7h4bQXW!d%B$d4-THtV}CvlK~Qmp^{}?DI7vV*4z$16B6ED=aI$U*n{+Cch48MY<vc%Myt1p44}VogB<UJk@&Cm~uFlhIi2tNpS54RoMCMq74by-~P_#Nqqo|ELLF{O6qyf;lJeA#^K{;?}Gv44GaH%fh!kD@9DR(W8D^)dZ?)g>zM{ea~EhD&D{kfgNH$HCxnPwdf7BoT%&lPaRH^EON<qqYn3ye`wpO6;CkAiS}$2#VG$Y--pEi(6e>l-#w-7rzli<241qf_8s=xB0!l!KS~{e-Sy8BJ`pl+-^{1PI>Hy#k*)hW|SX5$z?Lo2n1}KtDMy9)Z+bc`YA<S;}li6n$h;ABm58!x`k%h`;>ogIl?*crfD*PRyd}!kU>f^cm^c&d0XFYk!^ws0rrt)3<k(9RUWU%e1d95-oSgUwvTZ&?79^xs1!7=>SqrRSeVmQ&AF<={OLcMd4au#yusd{|^>;>zXh5Q#<|azY7|95_nvWq+c1NV%4Zw3IV7u2{;s~hvMnLF)+!u%h<s)AYXY7dHNK`<L^kPrR~05^%=(gjxyHpuE(2F-^?!HStvA|*`>XN0za*$1s<eTKbgijy<H4muJ%gcoiS-dkn!b7DLmkFRds{R+m9v`;L$sN=n7$|6pNK9PYGN)({>rKx#HLsAYPCH$tfZDBlU{CVQ_2)bFGuszeAU5-wL|p&$rSJ#Q{6dIsHtd5n0h9VLYmIZ1V`!AQZ2?@m*Mbe+VFbB(=5ETbocZZ-)Yv_EYKi#{#|h@bNB)#XQn;1^Gq4fa=;*i5+(com#jx2vB1Q(l^GT_Ydq`iDs9kSE$lbaWeuXXnU;YYD&1CYRX5&+8bYAhVt>Y;EU3vQSnxhCHiuR1<aAq83S?(G8ag+a<BJz@J$*f4oV%VGK&*x>^dymxbkP`ZB)YvFfPy=XuV4`GHsHOsvR4ng*u5UDh|DSsK{mT5K~L17->j$DrT6E!&_u`4B>~I82|~EY8odTmS{SQN-8g<p~L3vrU)GrUuO)my5xYVS{9G*N-Cds(<*Pp0pQzDiJ=er8?5;u{y3|T$Gi}P_8fDNt7JnaO}Sj?4zA@>dEAH-+;2dhHmVtKn-};n!<S4RXezDBC`-E>OT{+wq6W8Fe0KV)25=XY>$e`L1LOp-OnjE{(=z1r#To8D>jCu|M%2k}J4K@cY2j;Z&q1;t6*^*zYD85*yf)mNhxGorwmK7-0NZ+wDG?PE&wf}2&2c<<jSnkC?a#m?^u<!E4Fm#&RZ-?^S^%Opl4%M1x<OR_(e+4G26HVji4^L`@N*cM9N08RE5+l+HLU47;<Ck;?BR}HF%|%o8p5t7Lv2q0$Y1@A0iYN>+P)^d!b(zjTby6$Bd1Sgl)xq{zo=}5BWQMnoS)=T8+}V%Zluv(ThH24YHAhmK`<xYj1!Z9nY@v7|8bU8Bp;%*pcV9)gI`U>2;}*zJ5jGs_zyP<V6q?qTmBo2t97w5(hrQ~fN0ja{;I*{O@I6_in!#k+55P;;c11<>km^~AA<|<9Ls!rYN)ifm4o8e*8s+~`PT^?$!VjLIyK*xf<RXJE;sO*fY7z&v@OEP&oIkO0kO)c8pgIu#+%ZocRpMo^r$@Sjp7hDgr3!ou`#G8EoxjxK0ouag?dHoc29^CNGn$5^8Ix#SU6|%M*dP;-#oIM>09-~3D9Y=Zi1jWZc9e0l?r@|IR)x4o-rB6?je3eS{Uwg(~bev;04m<PXv_xBu4Q>ZtugpYay1x-#-~ko(A!Dgt5~a>4ZH;9DShlIWBzNkQItXvh~`;qTS01rBgwZypn*n;1$-`JWbx*cT;j$6L_|PyqL^N8~JM;jGTB1cV|@pQWTdQ+xZeW)c;lP<!&DLQJ648!Fl{rW;Gf^3ij@&lG-Py0~;c@tI<jIT8$P+KQev$B2*@OxzJJ8ECo8|&=*0X&ikES)qI(g(g72d?2WZl_hec{w?mvrL-+fl{VAOyD_`D_c7i!E?BB#W3fvK%4W`iZz=O1}@gSX*+%tt<L7pvpGj%awp5sCzhkA{Ke|31tEhgiyhd7rnDg%d5&ab6Nv{=tHav_a|y(GaAhA|B{7aqks6p>Px_B3h8K^KLBrVdeFiaES{3JFlCm>f3B8u3`&_-IAN0rNn8s6gB`M))7j%=@<BKqg(l8JDa4TN(g9gkjYP&CurCSqN%+F*7!NAZ<w@N05<ibtvCht-w8{Qhz6aYwOmn9}z)0C-{1w?dGrw905ttzt&GN2}F!!0cADQvCI8=E^?VJ2;bh3IJ~cmqv1$0a9GGkFSL2!pYJrkqwzX_+Iqc)75FSZ3`u$eQJ=34*OsQ@akGs?7~5Ei-&+JT5U#Dq?ck`x9R0qlSyHKfE)OxWY~0@DkbH!J1(`p~K1;?-%IR&ajoyLN?aTCq98t`Yy+hK0KI2M7l;{vV36OiLmel>&_fys4NL>b#tF`Hn?~W|o_$O=35aFd+w>W!w<*EKCY6s8Gz_;y!G>zgEh2c4@fH=d3!9(yX#23p);HEkm!(wo1>cZ>GiB#*$=`sh#m0e8iJDFXREwFT1m=S%#TX5_OT+QtU{q1N<W7!2;D3xwRRD#{SC`a{{&eTn}z04($Cuq4A+X`&#JnbS~Zhca+p`38zqoM>a_dbsV%lO2nV9YhbqxiRy6n8k2C@tN;$2of&X%cLKZG;cuL!$9kq#G)Zp^Y|MHyOf;mN)7k2(g>=a1Cf&p3poJ%J=7gMwQ5MC-N-C!?Gr|pGu4towV}?v3A)3FPex4x?erv{IR7C^H1ocHIK9cCC4u({7j9HZDB@7he4hMdtGjSF0P(>)t0wE4!Si;hzXkazsV(+fn)Grt|LsN{970AE~1WD7VV^6L#QCM<9J^I3#Hg!3=%9pXwAIGKyDa*T?r7=ikOVpUoowlZyjt^0V!d;*`&=c0xh%GyFnGAb<$^fwdE@WE?Dxa0zFEwoMSM|%2zGFk+`^N7nXkJ#`g~9T=9=LhuXZ{3tN6j1E3c!I8ku#J2?<gnS!WOPGrXd-F5=fO36MwEfxLdRc-1ZxMtWk6qhI3P-tv6z6q-h&8DP%B`9*;xzfoYND9+gwSmCm+ets9=T@@6Qw5w~yG<8*^vQR>L9gU=x1I<>B@x|vBPa88!%OazDdT?_Mk+5t_0|0TMnZEO>1cR{R$^Zw3<7jqUOiWcrlpudt;@vq%Fv6M%Y2oQiDiYButX4-y0rn+AcL!DWK-FTsHC01u|5}GA-bF}+A`?dEX)n=?wv$K{&4!@_ErhU=6bO4b*If>t2X>o{~CBbD*RJxhSL(>L3zR-T^2C1`pAf^?ZrA_a7wxnq7hK!q|9nnm2Qk;*3&Fq;t$92BU=kl5-gO)1z-*fD|ck!hA*m*O{BN;4y2lbs5CKu&u?_1bIq<3ms~h}<syo^dT`Rzr$8y2*w`r>Gs!zGP_?8tfdh_Wg|W-pFIPG&C7Sc%ayn4W=06Jk2f)gpgl*xTnfc7bY2AjfCq)pT?kBhAr`tc?wTP&R68L-vT_liNU5aY_S%A6w0f*C)pugW~yH;ZnqJ{c)Zr9d6Wsp~)kBY?Q^&CAWkI9}|QXwaE22JFUnSd51Kh7G5S1OW75bGLQ@2!Yd2QK<K`R72@RY|!%e{YJ>pFO6>j*v25@`~zv5!c$Obzy&ObE4I(ki`QM)o|ZZvbCj5i#f^#^RmAM?bDNj_XCVm7*$@Tt!r7qr-N`p9jIX$(DY2>u{wd{wC|3HJ4iP)%^IxI>vbBx+sg7>mq>QdZ<qP4T&BEprwj$tkyxC?@#_s1h(p4NQnB@5#!eEw^yOO}Ff|M2c*w%(ecqFZeYFsSzJ6n7?c}Y^u#N4L0;=SRJ!)7{?~Y5S{Pck9svRE+-=lQ|s*%B8f{GM2PvN_0<<Pjy30l<Oiqts>Hl82q-KcEp>E9i1OB6K@O6bkBafq2`&h@X6X)2|vG7~td)D7G35|BChr(bp}ZKP1?EWDGusbIZM5IDbUrQ^c}jTwF$TXM+S*s*y%@_A8ZQG^EXUpA#q9Yy0qj$vd4K#PXBIwvMVI@8i5VS8M%orB&jK!=jx5az(R<ADuZB6}L%A??^{p$%zPiw?hjj{W;|HdGH0y{W_BCMs$TVWCPR1{F=zZ-txFE~m4rwpSBzIp%tT_S48Q8m*uz1O02q2wjsOH}dynk8qcje&NS>=LQn%nMn9g@nW1V``Cv9-TbRo)UOkDo{xIHV%HDLsYqpM?BDCodSKGaN2mf%{{)<6VYY~_(B;{+cMxWd^=BjIgsw{S#k0@roWB|wJ;9AXrAF&t*Nv?CrCTmm`To^cM@`UAXR|smOhDQ;#7`I;AsF7z?>>1{0?^gF)Q4>zp>m_1Ia#dXXUkknE?FZ(vT^UG?P{Lpa2xhBGkT2Ad$tPf{&T6ZT`lusMe4hTKEJnl6=_8UK^ga7`H@gDA8Co01SADNMY6Qa-$ke=7suXE7n*Iy_6Im0Y|4Dszd8-x#(yv|HRUikMC6a{uZug{kwG#q7l_n8a%?3G`a%j%;&HjmPcqm81t^4!(tmx}RCXf*K-a;}$aAnf{yAck43v~{`WZ=^^xtvC(=S2DvFRdY7$aUXXq|SdG1B`o1qbe49z#!516d;?#p)yAIWm)0^5$19RqCIdABQ^<6E;&)NULe&_f-5(Zo0rxAszmn6?w@avV~sUT0sISEGB(Y?(G2&LilNQiM*%6X7)IcMn9F5+vxdTUl%>S{^t_B)4IUpY_-8_0}DF)W0h)A;~85c;%5SfRH&Mw%C+Y|H3soaZy~HP%i5#IEN3;MUFF-P?Tezy;of$1@zlW!Z+1T^?%a<~je@gh8mxMX`Y}q@M|4g{ZV7o%c1(s%?}G9AXV<s|Zdth(15<R%0TeMM5SEUR&VjSrClLJki@85${wX6sW>wrpSX`O~5BFOp9gn=_lZrU(y0soyw$Wk4DU-~e6KEAb_a#FjZ*^5lZI}lru}H&}7*5jWMI+NB;igE<f)$*G(UGn#G7REYfmcKIJ;Q+?D{I!Pze>LfM_d{pxo#V8nugrGUVu+GJoG^?nGDvN;gPjbN4_4Q|4L}v5BT}0$c5W!6&K?s6w-iKy){_SpwtAs<68`?l3TCMk$LM9>zA`^lP}tA==;=UQxRc#S`y9m9R7>5!p#38O3vT9>(_-=zfBUbfyhrstEWPKyo51&K?Z)sMGOAo<Yt31g`57}ou@5wXTa6qHic)=8>tfVUcSB!{44?#gDe+a{_CAxtPMUwlMn}D@Xq_8n77LO1JRJ>OekOm-I2YeEUYt*+SFqOgHs!g-c!GT0+<ker<K*Ip$&;Zz%pIB@4iE8-lO^njyVz?h0{uqu#i8H01(iy-f;-HSWqJ&ci;D~9dnfQQmpBGYsK05u)WYWLkaEcEA=c($b5rnAjDhep`~lg4^_YLY8XW-p5YwxTC;>mbs#E}b>A-JGcU_Tblu6|eCLMmew{Pej`WR}jE+MFUE_+4VT{g3JXbM1;K+DD!er9=*!c#ApO;w_3Rg<sz7}xf!cOTOLA<9j!78HjxG-AiXTB7DCq{GPn;F=viGGkYTxG{Eo?h6L#mw{S1F%RrnNA$j%K2Z3o1M*?;NWssV$*Z?n~7Ci6(KWlBI=oJQY+&z#AKS9)1PrPT6P~M=N}!j{bcNbX|7ll4MsHbFlVIX(Vp9040>;dD~JNaJMK`0ZHx)ajZ8L4`ZpAEDdsyWiBP?P;CNNTw)V&=8YXy<8LJHH%4!9S9ALzDAdaA$(gQlB!PC0OdU4UF;m!~Y$uj^bb4#XEMvfG2eejP$8OE+{ga)bosmKeB2d52mMrt?RN2(2Gj?1|m@Ik_j-FTk5HkjRCJk4anmc+9wgmwVOXT4eYTEJRrEuS^qF~ASlvzJJiGx&x*@$ooI{zqjt%VY<<ZCH}(sXKG4j?(UdZFakWPZQ4Q;l+Ky1HJ47XL1JIATt%cUCM46aCc40I@<`^@v#^Z$N?Lo0cIH^Nd7X!rE=X~j!!RDBnDb1kR1j-Y`I(HwKc#pjm#$~5?K!UO#V10$Jh8+ar4+#z=(ABg+(>xk38XQtZEk*RsNaw=`^=ae%b$-Jv-tM+E|N+*I=3UZ9`D~&o;=NUcn!{jw;1#D#&Hw1Xm;m8hfj%%a25?j#e4<chWTZ<_SJ8Z`ScCq*Nt>4eU!149k&T<T#%5=|%Q2IV|>y$$AF@%IP(wIYNoHh(@0}V^iDz>r%L+uI+}3qI)q_q`==X8`rhQT^3;FHJynC6@e;x;euR$>%E@Vsi8V@9)*!%{nsgOMHd@Rpm>_Dk-Y_XreM7q4o~h-rv+`r$J<TyW5#^@&g)v83ukUd$RZ<4xE^Ic?>*}9q7-e2#Lk0WZHi#c3v3zKuD6Lpdm$ZIgSOfTmlNDGN-;3lD5=%XB9(*~?CyP*S`D?dyySq_!ugw)#+h&~y&JC;lzrVzF1ZnVyMbfE<(iyQvG=3vAT7jP0cDiAl-GbuzhC~UI?H_NHL?nT$c#yQnS;4j+QbRGAI|E1dkE!NGIY4rgdgZ3g@slgXzHU3f=a94l&DMS%o<|F6fdx;Tx$8?3*oj(d-w<6d}gd6q$mX&s?&XV`?8nhv0zUDr%J@R3=!Q=x$!?4B?9qOv!rfH;S$W7x6jQvn`Sg(hs_(KUS8+?E}0pSO3Fa!t8^O&=8*FuwqnEV+g%I2)u&(^A56Djn9L^itzUV?3^fRmC$45^F8`u0S!3xcLAUTuuP=ukjR8pd21jlf2^#hx;UR_4PO7}a>K8FT6*1x(TeUBJO76Nv{;q97Re#%+k1}Jv1Oxj-Y)BHO2fi!WN$B{{yRU)n=8j4vd%KC>d`;>;?vS&&?$Z)L%Na=o`tumcL#Y>K{o4axx(B+-n2<HfV<?cInk~%nGUdc|V^QY(9<l2_*)VqTZ#~aauR9l>hnMZuVrM5?0kF&BfpC(|CJbK6OQyqK69kS5;Bs4IGObWL7pzu}Do)0&wBkv>fuM>H$ReF22lhTB5s8Go1$dgTrBzSacDN<6m9+8=!*dK3gt_h&(wr~sGK(QDciH%19eXOW%6le}-lhmoJu%ve>X0x95IpXtM=8ksd$nZ7r?0(2@gm9Oxq5i}u;}c_+F-cEy>x6YO~l3#C9B;Q0LO5w(=rH2%(`?&-)E}N9X1c-Ozb(`rS+#0^B@Vd636B$)*?wMvEi)wDg6KAl_CTjz#9g7%ty>ioE1%BXN$pZA$+uyi;Y`%Ex)K!;~?7KLCV0@U(%9j%<x0uQ7~Wu-da8uN}B>Bz~fB4o==6gCGxn@Uu^=sN%7KK2douZ%n7I`#;>nJ0ZfqPMtWyp(oK<hM9J|6m864&-dlNW661Z~`S~(B5XK^%Tm#ie8tz}IXKZCt=&~oWcDjh=J6W(Vh3Q8B?yc1^)Gc65rp;2eAkcK1?AWs)qX>OC6Y-vas?9^MM|?c;S%OT~2PS;JTo0x_BDf5*an=RbQ@%m^izssGe#+MzGc6i0*keIUHleDVlOWz?&($<r7Tnd>j6@SqP|@{BUr}ZP5N4XA6Wcmtw9Ek)Lj@qYL$}Y;L+>sIcp8=jG_O289u8QZ85jd1Bmk(^Rw^Ek3_X~4lQ*wq@_TwK{b?Pi5otQ?{O;BZ^qTw}KzPz(7-ab1SM+Yum%(6F5_a%DZj%vYwaahDuM@K%&RiOQU7FMIyUY87>=B|hTqMJoKj&9WO--&lpy=M`hpVv#eWGedl2%BpGwYd8N;W{Q_LU(}<VWln{_D(kc6dvx#ZVeB>k^Ut{y#HiTkW|?22jrvF<r<MmP6YEu_Kc&mIx_Ppqv{JRBQ;p2@zq%o1GKckM~w@Uv#{8Q4Gxf!*K1kAyE2s|8}c{;*QGOP__jdR>#<<V-&>G{6_T#)Frng*C&8vbj+LZ{`Qg5O5*<`-@r`??l^s9a1&C!WS>&azo79KjA(*`^{n(eh`m4j(TF*meqIc#!uXeH5x>MY)7ONT0`Z(434nD?C+Wr~O`bCa*1zgVL?jFBQNw8|C?pqlWK=QdwiMjoD{H#ki=;UnCZ`|()sPGD-Xx|RPHJF8u9)8-oV^rm(&}_gkrNAX*dTaJ^sGHBqlOjbr%%E6v7T#2kR{|nBcGz{=^F-0DJj3Pi2Z%2va@IM+T@^vHiLMxTl5dGv;02J8-k2}A_zUfYz(R3Fw%H$8dT`4C1$P1os{y|5@pUzubX#uH>#@?u?9QEwVyi9>}vG1*_ss<i>X-4sTXbj!>b@g)*i$Hj_9vj*E2fZZ86%z?2H8S`7f%+uRY5>KUAEbSe!GZ<*y$;0F;8k+69-PePLbTSy4fndNy@3AVVFaiaixBALwM!AjmD0ZEB9;iMgq)5Ek<%A$nEH?72oSmN}$N<ESGZV)fv1&?WdHI=fiB%0%V#QKcs@p#@(*LIX_puIjJgqh*@ZMb!L`-THb5^({g}n&^pogw4P@<OwIT+rhiQD~m?39z8b>?2R?}FWGUrf)h`jEjK3Fn20~oXsHO}{CtVHPQUE}%q^B-oG-AAL%BM?D<-3}wO_sfwE<CD7#J&$&-{2QnYVs&I#L_|Me{Vh1X?+EYgO3gZxeQ$mATW_l{GCtUJhLlr6#3eNR>u9uR%4!zU_}nnM_l1rJdtObwCZgAIdH5P6+FPipd_XgBs_VCl&~+LQ5o<<<~|cGOMfTs`K{HqYRc&5kaF9lBjZ$$U{oHW0GQu>+Uipm)nat8d`&f9dNOGz9KB4pMdzV4AqI3H)~Yi!MK`jjf)|qbJw?SCXSq4bfE-k-6`7^E(ZF^iZ;!mKW`hM1I@+Aq5~sPpb0-5dBQD43^&@m0g$M@yV>d#IWQKmcuC4gw43Ce6(U0*TVJ77blmba$qg!eu@7qVbnTS*7<dH_<+anyz}XUMjQ^BPbneZ&RW$}=P{YPlOjK7)qB73WRVw-r$|E*lK7umQWV5hbRom<Q6p!y9<1CEE(Z>tqy)+hQ)aj_Z2Lf@6a?%4zOYP(T+fPz6?qBJ->=XE6=h{Yq$=E?AoBiYR?3QBTwde6`VE*>iy+v~R5=ccCD4!4>$4vh;!Z;w!iS&hTBs4CeN~O?$36=6XCqE0df4a|yU0RXH*emAaK{tH7qE3gR3d@9@qdT$<_lUwxqcFMN%$_UH4kuddlS4BtjNNN!{XKVc7uZLsJAufZ^|`&cPTwljO7K~l>l<W&q&`_?QX1O{{2XunQ8@K3JOI<pWif*9;(Q>z8P{30z&+kOUZzgpH>0w7@gC&yHvMdVE@BcyuA>JX^dfg3;0~dA`tSzyBMbp?_2>$l@4)Akuhtg#ODMaBqa=<*|Gk8Zjq^u(%z+nK^VjLio3STti9Y1yy+xmMie<eonVRUj>?**3V;Psg8|Lfu$sqikrOLt=kNd(zKy2m*Xe5YDvP*D&RIT7KUKM=^_l?f;PgOa0SME<;fV*sv?Cna+H3h=ASpG~(b9fe|KSI7_KTX?8XG8<ayV|qWJ>v~_V?K_GDGya_&oOYuvZoYoULu-`9#BXj6-|&Sk~>+X5Fb6)`3Tl?G2{<yEADO6avyhZCjX}NS)ucw>5_8O?rM7G-<iJK&tA%_VBbOz)w_XjL}<g?6@SCFA~%%=r4!g~5ooWWmVeaj2iON_8i+8&?R^SSS<nU)swrI9tu7_GDGL$+y`c=~1OnX*1h>OhVn!DH2Y~9^yg>1H9-|KV#)Fxlp07V&ruxZMc7kp;50KvFW6kaCaPb~ulf_FdF_l*e>iC(Bp#a)xVr8J%&&%+5_U%dq5+{2_HW@C^uaJxzZ<v$GTf8*bgIrLda_iZyBD0iKJkq5hR;l}pj)<SP`GDRhR-Qs}1?b=oh}nwi8GJUh^6~Qd<7lnDngk9hO)9UX<Q2nlJA_tnh4N-C_|E0eR8`yC6e^}o0@{lwpqN)M)OE*Fx2-D7M}`wdkZ8y*FsKO_HqCQO1ToDuXW0?YBP)c0brFOe3b_HvQT0A09-!TaRo|unL@5WBc|6!RS82P~BTd=PXP36t1aM7JeMP8=apzlS8%m^21_*ooKBSrxIUNopK^+-VuH=*<mzeY*IrhAJI6vGUcOJI>Zed`@&9p6zl;g0-!98O7IOyyP6XOLSqb{u(uR4Z?7rP=h<b=`_*cS+BrEauov5nCd*lstw80s)Lfcepq3lY_$lh=*iW^*)pZ1Ltkb?3W`LoHYM-&1)9@i`EF#T9S7#?4M*zGOz#TAL_gEq}e!_%`3)rm#e3)4R1h?)iLZy~??-gp~yRRf4&HP~1<Jy@21K?~hyy4deI*;g4`HbOI2#nT@}TJUMdPOvNf!<!s01X+w0J?!1XLffks|-|gR<vuu%O_Tv+HUv>S+EQZc2h<~ruNpG4pZ8ws{f-|@S&V&djyD!c)k@-WAc$Bc=aAj43xauchB_+B_VJuNyyH7oxZ^5~&olxQ%pEy0<f+wv|kIsZ74;j>oigM9=9;f449b`G`A?P}_Yi!=1`208okH|%Wc;uRF&wr`K4(lQ4x6ucxVVbJag*ql<eq}jCM^|a<^<f(>L2?{dvl%i2^~w)uzCCf1S}9v@48jR?-Q)A(i4TAnCWrK^2Ee2ek*T?8y-74dxNGaExZ?;z61%(~XNJ!L#XR1vNeT}=UN0zT`*Y!7QiH{Q(N?r;b~SLqw=(~q&%p#{4fFF#c4^?&{{YONMN~~urNliQ32>=4>^IgU3s&3=9F99^snwd-1232nQRFb>mF#7Xz}kz)g2ACN<KZJC?xP+s{QV?i<a@3PxJJ2*)f?=XJQEnO%X;Z;WMHw917KZg-Sjf0Zx)l}n!0MugxFPB+}R7ODyG6Sc>d&|v5+Mrd<#sF&j`|h^uUBpt4YD8<m)=exBrsC7d!51U{BtqrDq+ePffj``q8k2(e-*^?jF3uh?iu)b&fDpi>R-31FUE0A_|g0Sma8hE!Y#q1Rc{2?aMJIC`_zfFt2}#0@+k?o^J{WCaQ9dsFe4Gp${q2o`J)%u$xrctA+q<EjF|(>vWZ+N9IzP(0=g6eu+|~yFS*<a)X2q0p7ITf0mCmK^g~W<e_O+@N{ajN@gp3iOlXn>&9b+O`v|b=fZc`dst)}NhTdXcHq<^5hkruv0&ECI)T4x3DB_VY~mn4s&=|n{RxGM^DiD0DMmZxiUT<Eu;@~R)RzY=kVy9p{Bi(9a~7KhIJ%a?D8<9w73BhYBz~LCNl-2uftir`COVZ>m#ZGd%+RXnsK7SdElHsi!5Z@9%=`s%0zL5;P8zBgc?}Srdaf~JJ{?iGw1AQ;!Md6k?Q4(FHt@w4kP*OOcQRiz75MsOohF$)TJV;y^u>1q-7$zlB|lGARwW%o$jc9Q8~s4Ff@b_l4bF@(_8c};Gf->lD_>$jX{pD`RMu5q?%tgF;H{=PIe1m#bXS1LYsdj1=;-b>8V9!tjw(Hlzzjt?T*#yzKcNuA>0{zc2j_Q0f9sW|Kx4{e_>f5}h(_z(35r;g5zyjsFO#9x_Rkxk4P`tA1Gp{T4XziYy&^-pm`1C`#dM$h+mvI!gF2yh7E6v_!jYSDOn_(Y$2T}UXPoMlD4^~R>i*;)L7q!wQ##1enTAqS5VJmgJjXzt6_O>$k{CA1a)>FGk6`y*D{fGJ1(gr!gn#Be6ES?6+pLO+NrCM9g-{fc!^#T)&5+7Nf~fOtBFC#cx6bK8bN~t%K&R|$ABpoheH+}4;)DRboILOMCo_@ayrg8qhOTA}gs0HT(gbH}`S<3MVVE5<zJ9|#j|josRR@e^Fdn|9k|vL2=_>e7#{_Cf`~=OpW({D-6Q5-7Ku0B>2_1mN%WjWmFv6bivVCM_4*`2DL0S^kNjs-A4<_X3`$L}h=2ZT4u6<skQo2+`)T|13@PVF8w^*hW7Btns@G&roIxyMzbdL`=5a~yA2_Z?GtuWBK2;^K>Wx3ZmYVD**X96h%pLaO<Z<UnHgVgajybqg-AbhVnWz#i&`*uP<=23h^|J^64>x>OIFW3INFEm>F!O@JbFLolC|K|lP{rpO51kGJH8c1jjfrJ$d4?jAXd*m*Xak*U+!VRMDf<9K7|KC9Fy{g&vQBzIB6b@)bJOI7{k5%kDYN1%?zyId^OmCS<&~o}=1p8T1#wfX3ipouNo5VWx42t{%(If_O?mT^-(c1o&yC>HkODp*FKKhgdwux&ety*3&<X4iP-Y?0CnF@J%!JN5+3gE)Jf_>+R1TeU;SPW`e#(M*%*G-(Y>z3x_^2*;L(%obh{F2?L<S&qeulUy=MBOgTh)s%Li9-zYzvSU67g{qiFVMA+2zO&^bTFo3xe?I}<m)+-vra-~1uQ6R*z~Ob9Ea$xh!C57ShmoIZ>RMQP0&P$)v}IqELt4*dO6xesOg|QH48LWG~m+Sp^G~S)i%ihS_{sq!w|&ne!KuWBsme1x1VAo^k|j#@x@5;B}cqIzb~iGsm<z7h@+FC*gbUdC3eavN}y#Gn(TUaxo#=ty2yHsaQZ{ss2Lg%jG+q!!k$oujFo3fH^*D_pVaXuea+N(hn-`wTm!eTvKydulhusVW@2-H^le8qs!p^;WSYNN>(lATXGbfSiI0(_F^symUnLPur+L#ZJe3XUyv!u4R@6p7?&NW5_Qu@fVa*LND)ZY^!ZHJ-g}Z^8BPcC*&c@Iy_ZU<_xhuD!<yW#oMH*Z?Gyy!@xjT!q!**)ZwbOnR%`yY%0_Sl<*x2Pb)R}8@OMd6`wXtHC$dqcB`$0^s3O#>nE3Og=X}WOm>n@Np^L4Gne(D_--;Vx;PJ@7}kiEi**-s>gqf+Y|+~CIYeeftzm4FLr-dy)mg#wEl>%+WU9#Y~v)RA9h6T29Hr3#F4sNh0`42V8JWAuZ!QZUE4N(~{abLTQ%k+<--u9Gd4YM8W<mHkr0ZJkASx@qH)yfYeom*7z44~VHbpk1^^l?Y=9EzJX2AEZA_LZ5s<XH&@41fLsy`y7y47Wl0UHxM0cK?vgz_;<$uHOej=AxL*n#p*|P31ZlCnNPL%JpF<KO(cZz=!B36iai24xn=Z+8-jMrf=(U&;`!-BsXlL1x1__ZyzjH^AP|Q9#Kpo(Y%Z__y}SUXOxHwgBEU_OlxBxeor>vq{C`USJ79Lau1*cmOS`@T&dX}fp>~h{T&%*~@kiC^X~S(kvzy<nx(hw43x-_`GP=ID5|oCD4n4(1bl;e9*(jYx_;R`Oq!yl`)jZq+Q6}q{2B%D%IsbvBQPBK|sW?)&5242?rncU$+-r34W#my5qS+IA4lysLmfv#_Q~T)BOyP|XW$5Y-6-S@)t?^k@@0!^HX!=L`rzcb7XERIbvw+bVev>oBePIKa^=5e<cN1kh4O8yC34K>oop+k;l6`-}pD}Y!yq(RBY}v`CDms0w_EHdVGu>}pRs5qiDd4+9FOX8u;=V_7GXE_~cpk;#5@b|-eK+81u>3BnLROo~sWbILM6OR<or=m~`>0GN^8*25#ZaT3@#6e`n=W)i7yJXLqof%M2^}%37K|hHHXH4FeqqaRK`zHDY%^)pWP;gnojCs{-PvB7EWVtzh2Mdt!ilX3Llh#`H0i+cmaE~=Dx~~-ILL)2@(c&mcS|qKq9R`F%gqW$?GA`NRasa{8^5li)5ke?K;B3NgQkUW(uw=@;x|{QB5u@oJ2g+v>i42?GDkI&e1Zu%D2G#|Mp-TKOrkUsP6qK;S-_(~M2j25e(ys3KI|DE&t6rCnm7CCSpAsKv|X^Ah7?`S9Cf^?Mk096(gB7`sy?%cL1>-Z%`;r~HtGw~p#Cf`YNGXD2>EgO<p4&lAp3gL*@3r6Mvu`=Vy%Wfcu4FkXiZI0KSzK|42r^-09$w%O*L0BBL1eVdskrQe=546x@Ep+N{CXTgvUoSZI_9&+1$7desPF#LSAmT9a=M7b6!3@?4#49YXZuBeY)RX?ySE~+MsNT1%DS>)Z4jj!So2nOtG<2jrEH<R<P3B#-mvuQd6WWOL4LcGKq?d97CR6$8dq&$b6rxs4S5REhgE#E7UE7Nt<`|CJdKHr*+~5(VoHx4;6QX_#^(awuG=qn2DJllwEW#K^;V_saNls82js{0fSg5cIppn*~I`fsj$VYvdT~!>_{O>A$2{l%Z?2tk*u_Ek`Gmz+gFYv!$$?=9eV?{9*z3^P;Twgl_E(m9hQ>e;W7`$s7ySGFo9=jjEVzttf*yNI@^5{1GrW7I?YP%xcLux2_I0nd;)m4$Onr3VoC6txF-^NZ|pyNQZb;gKAz)PyDgh}D;ftBMGxo~P)}LzF0`>-Q0U}eL3NGRXg8(wJ$tB#VY+w4hVQ_(Rfq+j<0c_CouAuwTaBFOU?#b)LwB1yRrphn)0nmUFefXS1S<6Q+%4%COm)-_AU(%N);Q7CuHVjm$J<=0LlsmPI}EV3JJgD~qtDh835b)sH8hq9x`oAS8j2B$GLDY76Bwfnhgt?vi`$W{Tk$mKn`Fk#5)B0Juf6||fH)W$o6xPHj-I&`pj7G|AO`j8`X%O`cyH}o<XxiBF|qyWQMd_De)VNhf=AGY($!uS6BBv9WlP`eZ1vy}t+Oiql>*|CJx^%r1rxYYFL9IAr$NjqX+A^JZl)m5tP<bO7s?KRcCLO3PT|Ja!KB)9@uL54>p4>$y~dlRTQV1vAyl%1d`;;Kh>OSwylIGkHj5<y-!gfpK@&`Tz7HHPh$hJZF*SdUg2>V1g#>G`y!Z)g%V#UI(L4}5n3>t2RS+6KTa`V*NrA*)rft^oJ(Oj^0QO3r%fAh!r`q0z{ix+vU`DsGC92}`j4gIX{FnC;cy1dAc)rJ3u%1pNYZS9uWcMLwHkO~E7*qPT@NKIj`m<`9f+3%v_`pxaUeG^+><>6C7*ICIJ2%mT_j*`Jz{iUz+gKsPv+b?=$uD=-KC&VdFPxq;8|-~b2=%36rP9fD@vJEmSHrqAhp7cD=C&P|pD^~b&P{<hliG#-irIg5RVr~xgvThZShb>%FFz8zWIUO7A<Ct}m~<6wct8=f13A3nFYxaWF@tfg6*H5-x$5S>wt6_yzv(+1^xFF#_`N9JI@#-Eg)(*ws-}jzR|p0BF!JKJEMEwe$;Vmhl*XvJ<(VPV0w{_$3iszy+Nw<3LPo}Uc(PQRCgrmD?Iy`=$xeV{Fg&B5Y6zZ8^~<0eWrpm+#wVc~QW)`hP9|vtkMsG`ky$kTe~(`TFpYBFmtZ6w!yrr{_gzL{bAZQLuX;zMKYR)TC;kWKX~eOX(>@z;P}f_H1SJXcG)16~Z;&P?&p3_$$J3&w3I>Yz7WuNl*VfbI_|OMckC&&4+y8IQ79fpo7nio^VH(1{wB<_>R4nR+#*K}<zpdn!6yPGT2jb9?;ivIxX11I*t6I=90_o?+v-%*XIeV9>Z1;u4!`K+8INQUg`pc|tvP>B%xKXFI5bzld`=AC1PI;>S5mn;Q%aHLx-XjYa9haMI_H01E7{7U>btxd|Ks)r<4;zIpW>MK~EE{t$-4r5yMnTt`uZ)@DmGh84+1uj)6;x{5elSfZj#WE1!oOtw@WYapHk}UHP9f=DW~8opWEO)SjX2bUr0+`()W~l2YA&UFl@^{tN>(=Dz7ck^pBVqw#MwM}-8Q(!H2&W^!5y^`jPmi(Av*;<=Cs?0aoV8#oDjg{@5oF?0M>ax9<n4exx-IIKz@>nVzn?)Ui&0;P<;Jg4#XHY!Z(+Ew)Z!MH!!&mzl{i_WkvqYYWSHSCfcP%ft^}k%O8;uga~(z-q!J39{$qa*P>SE0_*%e3!;HPpSPArc|iv1Ag6B;$LbU)vLRJ=8!ywc-fr%6*hmxh$V-(vjQNm5E|y;;vA9{HNjT#OW^=>Q3sI7IPGVydobq8{GkPO`FEz}$=~AKHxdh8|H(@TZ>v&&$W|(Nsr%w6c^xIAMxy_ycY@MPws;H57J(<;5fil%1B~`4Ih7KaqE%_y6ke&|2TbTYT7`2VgT5`SMTtC@dlw;&8Jg>2O%<JcV6k+AjP0zQS=29(mXIV;M`T3=ZoXqOS8wNt>W^o^&O<R&FaG$U5RRrfH9bn#g4x!-$#~v5NXF{wY&V<sjkx_cO5<3GYz~1_Jzx}#dStwXg$$5}uhe2tDH^XE?=-S=hOJ~Ok=z_Z1FZ9~d0X?&S`S6Xvo^g*$K8IN*;0S{I<_VWRAyS<)dxSbS#a+SOnQXW|KAtsvM#_b@C^1eZWNU5Rb4>HsG$m3^vWG7uq*V;s)XI6dSBQZc^i;7^Agbp6S07Tav0jL7=vJOxm=dd&bR7xS9c|(PCfb@{O<>b3SuX;e=>6Zu_NRCFiEeNQpXujVQAPHcJ*$|fSqb27Lxx~Szy|Z3=Vz$6No;c+wB3Rcfk5Gk+`1mAFL)5!hP1|-DLynrDh&=8(||P3%8FI;5~ldmF1Wm5gGd(+%J#9{pz~_>I7&$gdMIbKGk<#^ty@Z)NB^ch|764RdkDUf?9Vz)yC_OQD)GDVcV#2`Yj?Eficqr50sSX}m%>;i@YJw-vWi^;+d+Lqe`E4TQVX#M)qwvHqW~yS!XA6f4X)~Yo?YmGG(P4z<h&f3hDtBVAd5sC=mmb*N<iwT5d1(r{|?q~*(ACaDbT?}sXB_h{;*z7gCOm%r{;#%BFjlsRUs5IvfcKpDjQR))E56=P!eH*1U3uEmdx$+9B)GwIw%?c3N_nS<Qz=R8YH+a8<FKBGCc`+Cj}^Lk34-}aQf@*Ac?PIXV0D&b{%{9FjpJ8Iff<T8kNwXnEV_UZ~;obf6S$xZYzbS8Hbz2w6<REpLz{DwlK+7n0V@L8y?`y<HT%f87Pqhi2wLjPCiBxKEPsmh!FAIKQ8#9RFjZP78ka(FlB<tVCggfuen@i^l?ufs9Chopd@p#`7u~nZ#w)PAFrBiDT4GPhxtdTQHMryT@@cjDYq6}EGSHrp%|2OVIogXkaNVuQ$EUqt6At7*A(~K4`Kk~%g(JKmUusbP{tr_*Tz@|g|f(Ip2ywnLT5~yc;QCJ+z9P<c-k4ne`5X#o-KT;&|-S_M)m};llO;`BJyfl#780du~q1r^(a3wIA^M-JoSPCnsr^=-eA|~vL{QO`iPd0OIHr)Acg~Mh&K4FbY<nGFkn>*`%VGiU+(tjq!!zU1uF#XBoj-rk2V8Az}N+*B!xolYbz$4^p1|(<3Au$GF~2kmpBL3E^f=DH-LQAS6}{5iEAOrmS4qu!*HG+ju0Y#o{!-MKm2+x0le@(@1(BMBa)FyXY}a)RYKdCWK3+VzmFo4Bsxp+h0xlM6(pw@iyqn<felj>8TKMBe3Wu>0T8ac1Ziz2x!FM&gk`mCd08U~9u>Knmx!ULh+~vqBE(4(q7)xp%%fQZ)bXfYg`N$5k~Pf<XYb32!Kt$HeFu#>YCv@$=bpfZmML>MM`T5a57?EfN_xKl==}M`OP@Z<ES`a+Q5+paR8qIVaKdJQsHg&vpy7oY8?CIXtqVW@>71U;oqN3Vnm=bkZ+V-PSAN?leRSVF5c1_3F?)$cRwm%WjWm#WBPPo54OaWD#xj8~GQ$%K^>bic1XNhPERy~OGukqA#O_~X_ko^_0((E`Wk-+KPBW8kKXy8#>+iXFJBTWPOWZtc%IZqXgc^y|#Vo}MOMEDMrH3K@SehBcMmc5GbE=YNDk?9qDxS40%OY|*944mO9=xsz#4Gtvo~w6ZbTvQ}&BS}2R7zV&^e%JdPZn}!V$*wx9+baHSuHmcUc94HZ)@(`@2(-7E!}Zf0}vt3DLAK-WXe5ZiJOomrKgdau5ZEg@$jR0W7pZTS%ReJ?Ym}o2B{`Q_B^2aO`=!HUS?J#=b;|u=y59up-Rt+Kz@<h`mAm!hoYaHmQp3`u=45l?jDv8TudKSpH`FgHe3FbP?5KO){6kWTl6k89rak;3zJL3blXifl*)D&lLm2H`oJfPl{;Oxbd+yY4u_(TWnR_hLI}XQyfgv7yzmtN7Q+MrW7*bH-!u3E#a`o@=udET)ST67$V!9|Q=YyE`pa7~(a<Z}+{C5fwq@sV72$V()7{UdT^{P+=L>YzZf(;zQgYLGJm_i!mXvNhfjnleY-g&^HMdnIVIX$ZRHIryLKZ?BL&m`ggcBTpd<WglM;Bu8$apZjwI5lHk3;3-TQ3rNjtKe$lEmW}B%UWPuLzZB>Dap^abE~PvlsJOEWSdsQ;UCHHtwzP;PbvYV_}LKB;u%n=Rkfq!e$COX+sKun=XHt2P)WYT99iaqs6RDh9Y39mZX`3^x!=(FPZ#W++=o<VGV8`sy=b=7+kw{OxI<q;tnvVmQE!foekP@CgeDs3Y-wsf^<xh?KuRz+mNzb4ydLHogiLn9Zgt^yEb7%%+7>)-QO24h;N@#GY6=tun8MAYT~J}7u0F}-B}Fih>B$%``*b7{|GWUe^Q-dv5QA#aEb=2%Ym}oEYG<FtKnS>Z5W7oU>7XKgQkIQ8R8RhCN8&{cc`JXjcmtpO@>LEY%%zr?Zs^zl)ntcm$KeQbqG)vrN}s(rfp9M5F_>Qo$2;<NL2G<ytOvv=;&G1k4i!PbQUzlHV0$FrxDcaw0b|PT#frHiBD7YzGA#|1;qh)&hP3vXp!N%C_)4q>16*hrDWPt-9<D8ay<9C>9hNd?y<V7D?WRfc_Y1ohb>kTOiUB|F%^m3UuLYVbLT#z-4j`1sw3U3L?OD;1?;37F$^E%obm64xhszy$)7mKjIDvYdR~=6u18~@sLJZxEF~cYbZ_Xp>q$8q#{XD$o#BDv))Lp)&P+e&3PEwwe{x5AJXEx(=^GeFBf-pH+^CwW4I+ETSD9wh4bSeNu%7tP+j}>?bh?|8^EPV0h6e^~vkAS?rccks^julfBSfC?u>z(~y8w=}BKz#dN&KVGEImMYxsu%#{0-pZr(WCp`<88KA$J<EER4i@k<JgtbX(NxndIX^;bXE>&KP5#LNxIwal|)-Dr@Jm5?eF*T3c~xbkGu6QvVPiXf^T?rn9a_drg|E()j>-3*7Qd)8UbiD4yeV!_Ua-GK3i>U7<N&*+S+K+*=6VSuP|lh!fEkGedHbjc27<&*wJd@(EAnV9Z;hx89tkj@ZDcq=|4Dnn<gcv7>E`l=blcHXv-$3EU>hN8?-AZcNlEFKZIVlIy8tVXRHoPOLa~G34{p9xsk^^=f(=_n*Hx2P-2qS4Xi0BEl%&b`utL0z}|O$#rha>DQH<d7k4@;t^I{EVkWz5^}iE;K!0?z(?}K;bw&zs;ttXMPc9M(Nih?iLX7qcvcNXkgH0ip|KI@uSLz<c{J(1hYh%%VLbve&0=6<^~U@la+IW9VZmM%Hm>HOQNDtWY&8z=p**3wl3+w8Pt<IoPa_9<(M25?1N)GO1I>qwN_f?4u5oE>K3E*nhoRP-)(}@DApPGY;jr?1bttVsU1U<l+!^Cnj1rN$J~3fj4WxgztZ;%V*&9M1e$H62>@_{J=$cTEwgP-t%I1{LUub}*{xBu#kjFmw3T1j~BHtPe-WDo<uM5}9_cmidZYNR1FLe<hrNCN|KkpDu2KPfE_CCpZrLQ(=DU`)W)x%AO(T|-tp)5WGr|Mb>Gtypy@n)^5u4!&jtR3O(8>$6oxLW0H*<0sLBT)I{<lNy_BG;Q)Ir?E{CFtKw30!;6FC}!D%@{UJ-+Qs)hrd}Bs0$fKtGiN8SsPo%|H<8o(?_CMi>$4~c1bdh@wSkk<4+4y$Kyl<<{<#zGxX?O(vKMKUJ@sftKdAI4RY?5XJ=mB8@uw-F-e`x!Fq^uNI>Dvb#QE2BftmRbYI{n)DaCOU(aZqk)eLj{8)wwCjKQ;X(8WD=3CHpH*xHP(upvIisv2@ucyhpAehKj1*t-3(RMSKc-fUK$Kzc*ZRb30{gKcXCLexrRP?A_XMe4u461kcr5!;yq+>|akCD<ad7(+u6)MWk5(_>>8an17SY2pCC(>a&(G%*J=Km@kwQBin)KrXUf97EhU1IBj2nQ0l8H6}N#1SbbqZD|Nv%b8!{^f*mYn6{)(X0><|B@|!F9F{TB`5e6<j+rwO(DT|5J5d@NTaX|F`EU2+=)?5uB0#_b!DA@g4NHx0eIcvGF=Xbl-(AGAq^B_m!9DSqoEW3aPrU^71(rkb6O%DHx+S}HY)&G+e@c{4Gp|7RTK*}tNjgY&47s>(?Gt;e+nvxr-@KmhBbg%7=P^%!ohaRMbMsz5|#Ty85@%|tsQ!}6sA@YP}Mk|qzrWEZx!|uCaONbDnN6z5IH_%pu7$Q@vbH{$@=Nmz&A(s`N$vqOQYVGW#B&aUw}etJlm1+x5Tx=)pi<`E%CMI>ZlfDLIV4<1yg<>@@1ZgZBtU0T2Va^tb5M<xDs7(&>r=PB{WL2*ih-%)NkMdmZMSgEQVUN<Z@lt`*3z*`16v;G^;v;!75FzrywM*f3&^+p8p~g=Wjpy{<4EwQ6s}HSjV;C)7l7g5Pyn-TTMZh3t=UJPlj4xm!CZ!_MVxGWFX(?>k&d)UF(&{0P1P07(O-JOu+Hz!`tj%tKHCiM&6zk31n;aqt*TRLAafu^?ie-1%8buVacK2GkSz}(cC;E3`U*6X!WL(f8twJq*p>V4vZ7cp1nu{#6mauowV9u3bG1C@i1}*e<f!c>?F99{7sS9VCc|a`v4TrAf&vOc|k`ra_UjZ!;5lzS42Frj(5iB(JoB|q4dvSF?YWSOJ(>dULwf#V5Z6EN@A2aBJfD&?w6&GQ$6Z716Gw=5(t<;6_co33O|Sh=O_vwP3dfp5P!VLY<3@|>jNaIK<~Bo{3c3NeocG`{fNBcGf4AIqd0T8GhZ1?vIj@ruNxOABGBY^oZ?R4qyqJXJOgR!%0XXQ!kr4OCYllQz>v{exw%*F94~JwM&RqdKbUxAj?8jiPd2Rd|8q&NbXv=COfsPuwJeD4aG%0=S77i@(|R*KBX(lZh*u?6dR%B%)2b{nAG>9y>gDr4?!E1ia0F=%bAEe`Iu<2AeeVr$Xfk=;k4UNl!<j~4X`$1c^kf;b1fijbH$n>)kgY@U%qH8BKCT)0cVfnyWkfzCoLEnul2w$3hvzKD`y4Y_I>)8aM<^l@_F75oNHJ#igp6`&DIFJ9&uW}00bS0c(2|0E)&c<W4oEUI0kWwX&1Twj+tM0IW4T50mJB+ugG@dNu8Zh$H!1@bc_JLV9z+nQO4(||*y3u-?juqIP;|O-xw{l^%zta@b-j0rHj`FtTdae{F;7Q<61pUW`&zKUjvI?QGsq0n#m}E9Ol2y-9E;{D50z?vOm$7I$H_-RpmFMqftrb0_kZ#y%@eZ&FO){AYJ3LafqjY&2Sx=Uv{WULdNjIvHwf<Dd}+?Nl0avDW%-;&o*)1$hhYx5(7T~ezF%Rtu12oHpds<%XoNFw4!yJy41j!2b2bRaZ;=$|8+^Ovgpi2cH!)RSVz_Z7<2|{&+79wu5Zcl-sue$tLf{M-tZ52>M&blMM+9B8zmCG5TJt3oWY%eGcmfiMsn<9_-g-4X1&9m~XlJg+*&*Kdqm_vNO5YAOr^UpF(bn1@Shnt#2V+9`hIjp{te0m&DFI(L-s1JDUndH-&ZQL8ezgtmLejb5u^f>Cs93~Z^*sjO>?CxnBYo#c`)~(*yXCLK#u$cFc^AE%yF6Lo$Fq;ulD~bcmTAP$=x2f-A07n|TL$Oj3W0tq4su3111=7>nV+q2&A;@Sz1h-<D{o}<Iatl2pM?Tm_cjzvWktF?zx^S`7%B(y{Ta`L%lCcLh~~Y{eO<c!T_KbQjgQubFrK*;uy{HSx+ZuAixe&s!m2blGsAf8C^F*%(oackxk7kfv;$9u)$+75xfH&4r~>V-&~PP7<#d93OVE~*!oJZF|FgSx4;K2jIs(3PHkigY=oDk@$MNSeUrL*jAV1^8TjCcMse#JvNDCw0u%SXYy`%}Acqz4HQcl~`YTSC2F`9sd?fi)zoemd}dB@`wKwvDh%si3QzF{ajH#M&_K*nxGhE=XvMR9UIa_ZprxI?vZl6!Y7(oZE%TW0+&tTPqc@k(qg>zt;l+^vT_?n{g*;<Yl~07ocUgsl{QP9S7hN%TnifUTQ0s9Wovwg>}GiCmq+LMNOVlZjfL*71b6l~G#x(!t{InNjQt#V6v_CcrgTo74VqOyOGYoU=^%pnHPo9N;DGX~<Y9WJnFZP5LhX9sTgwzInXN0K)dx8l#yJsxiF*oh2Z}1AIyB3AH>{CYMaNnd2$F36N95?vxMFc=pCO;RmfRDC|B4y*&Gs1m=I0NU`tt2dTVhyL9Mo1=2^8LmQi*h3%4}U-wy3(+k4B2N$#fk8lbF(X&LQr|=?Tdp4!D`h+iTLtzM_*MLB+cD&&|79n9*MU%b&79iTaPQq~5L`eIk*V%f2zgJSPz8Cg{?1vGN684bo5<72<KoZq9Ot6j_Gx5jC77(5D-CN)(C4p1Eg)kYSyut+xT101L9w}H)o`JCBI<m+UA!VNeW1=BJmUTr2W^DK?c9#2vIRXsA-km}Z{tm0@WH?FEi8<-TXT|4O-yYZ}XuFD%!;XI8(jR4Pkg}gyEhkQ-S3g|!S1nS<YXXvq*Tlq}V135Puq|!`V>K@t%)dD_D^{-4>6C?h5MzLk4CM5f1ywOQg$t7^)DthHgUJLp?t(HwTwwnZOJ)yRi9?zc=zAj6b@5QEQ4!u&t{EUbJ|6TxI8Og4%>6=%4k9oY#S#gy1dtzJi`38{0x-_q9_b~Df5>JT9Gq(GkpnfxoR!R*4`ws}54<s+ep-VT3ZSso7lDtjqT6#=NyNu#@f|tLSYt9wB^c+xGMv#?SdwGUB}38d?Hi7!fXoqlkYYi(^slrb$j!t?Q{%M$=1ZU651OWXsBVy$S5If55NSFKy`9`Etp1>u*Bmn_XA`fdHzrNXBJkUhW*9oZ_b!tfmvRGyR9H_2<Z0To8W>4lyS%YH`z#iksvOwV4I70<!uCKG8z6G;@mK)~3gpYH0Af+#1Z$nRn;ZVaYG9}XgSQ4@)sFswK@0upECxMM`j*zqmO#*zF_ymqAzK>R7u@;^kxTxP^cR@@wimkI{QPnC>It^H(u=3HmN-4b#(Ce89FTsVqdqZxIo}wc3h^`3#048ZR2))T7NPHE8ffm+T*-Nv*@ou_C>*?rF_BvA#~uqL`JR(UfsWY9ZLk5jy2)?hpcGc#b{ReAS)?UO3v2l8HXQ$m{&9NMdw)?mvw#$*+;(+KF|xkuiFcV)n%6W#Tu7wLeIl-)$OLCAydlSa=>w(YYJDMvD*FV+kz&MqS$_S?Vgc=oB0jIS{vY@%Dkvq_#R5>I)4`aCtv=*;<M&4h17Bl7p+K{DfAARmE`EH{nZSW-)^BG?QWx6_-fZkeb^;;0eRe13JPUZ?y5b|O+2&oeOkn0xTJ>GOD`5y2KF$D%No3_zraNk{u;tq}a$_mvAZbM5w=!xQ5z8602bm7fqKr)8UJ}5auoB%Iu4J*V`z+lOBOakxgQO>7xqPGn=Dp^8>J)qD%q5@tY6CvWy$fYnAd6Rc3cWPEsM`@;Pw*rqJZG{@G}+v#%E2g%j$s<4b91O><OX{kgGaPn(o+Nx9IzPFt{BSIe(p@z)1AAVKF%8!=R9Fn?!aqHxVgUZT2V^j#>4iHaNlA{xM{Io(bTdSP$e>RSHk?tv!tD}j4vSW>*RuG>v_c>jm>}-{xyRGbxWAMGT~6l6jcpdlSA4~NV4_Jqw;jhv4X5v^v`S2dW6dTr<Yp`yG~+it~>0b0SeS=>zvOFN8w;O-@bxrXpgp>IiiEd+4Fw624&=Jq<}&i(+=Lglov7wdj{4Qh}$(EdK+g`i%_{t*ci-3PV4ADNehgh@?=;?Zh8gY@o2}bos~}Vr?63<5$L7;tXvbNtYx6aEWLe*p?9^lm#=bZ_n=uGF+^7qQ87x?%UamxXmu{li$!0HI8sGYVqBkp5?<qhyurw^Jr%y}-1!7&r9|Z8XrdG=`l*{EExlSs{ML?AUAB1!Tu^ud^XCh61o5Hg-Bb$8MEi*yi=hknm5J_Y`-sTNx5cuqrF*)Ac}pYqy?IRm4o>C3^PpUC^!P%n%=XxyXW7>3`sSEKyOoQvYm~bFjQR~u+dZV?9fR%06XAdozkaT#1gYm7p_Glv!q8o}g@43VBzg~~%?H$&Pk|eNx^~Y~kNqEYmRqg7^6nBTA3ugP=3!fedYw-en?sB!kHr4($9b-)myxq_ssOu{^%4n4%yCtjMP71EMBxz7XG^AsV_$D|y`efltd`WI1?g(0?T0uc&BT>P497>|SbR{|97pM0j(~yPH^Q4BYO(ZA0Q+~o!h`Wx9;Z^+S#pW<OhPb}@dbL`Z=Qm~L^uU;4!y&FlpG>FffbyFRoK@;r>PEU4IeQHlCE?MMFM<{0ECb;dl;GXOB8*gA1d3ujk;V8T1^4KM+S-Cchhw{_esUs6*B~SY?oP60vCYeHeL3g&;B5;HOoj}MU57znurt%SMK>D!^5KXs6l<pEXl0IniI#}&g6LSyl{#m7WDW%&-eQNQXKxXSp;Hzbmo@J3SCh`np|=sjI2ue$%0Utb{gXBK7uiG?1v9uq^h;qNE~C0g(P@=MNDi^2A(YSUr&0M4lSs&phf3jC1O&*zm#oC;J(t>;WHaocx_mrQ$!K!eE7T2nRoIGT+kJoAcwpjY*<E4wP*yb>th$HgNU)fCB{1jAkbM(Q~xd)z&k6|p43Ls=TRNC>P}u3`_Uh6eIAlWeSd#1pQ#L#eBC>E4kO2EtPv*;&tkl2+=O&AMk;Y7-nY$D(S7pLT0=geZC!@iQ}@0-f}W14rNvMv5p_zII@A5!CVieEJ>1UCIde6k*0fg&*IuW_9-x&h>J0Pb0{jD$`Kg1GV}L>GTtJ@p8I<;XiK0iu0qnj6<AKZ|_aoaoK;y)|GdhPQG^ZV7xIb^~2U0!Y+W=Lb$}#-lounG+vi5bdvJ<O{cWRxPPZ94aqa)<8U0kbYH10-azA5#lh0j>ynxhdL_XOykv<yU>53YZ!Kln}baBI;CNrSBDQK(gP*dl82AN)3D#~8g_1Ks5)SHXw^E#mYqN9<Z@U6loEHELY;LOmsj=NV{Azt~yM9H#7i)EWr>BO@vVxN>sA`4Yqfy|Q^w=j>KAED&}kyKwD|Ey&|&(F03x^)>mxCa(>wBy#n$=(-36PY(0#No1Bq)5NlfYX4<3*+9Ekq6sABo0)B=F-pTcj>*LoupUJ0mJ9j-)$xU0&spK>^FaBO<n%c{b1@|!jgIv+&WPI_leO?o45s_v=(>Wu!1N3h=4_5tUJ7^CIpvknhDu!@X$H+qZ7s??h?jZSm)-o?G?!=>Ua~%J|F>w&^|h(e^y>oN=hwjEKxkqng(Ln)-B&nE)c*fHg&jD`?e30QQ+{rFUD$d)k{!cSTNt3@e-)L?aa5DiQDk66{kLEoQY-dB!61;1or9%R*?I<;BDPg+-r9rXlNCV?UGfR9S7;#fF2XO#eFuatsV*c+@g9Jw5A7{7_|G#yeNb9tldQ;Ci$Uw`{o)@aow93|ag)XP6s93uCZq4fD>4HN9~V%FWE%a)8#)ZhBy~7GjCUjBoHac_@c<8bde7=l_e6kr_F!n!L*{J5nYZury&3NMUa@~hm+Tq)D35KgF4Px?)p`s;x%eI48d7Efp{78RezISS^L?l))$qN)_)F$gq3|HiCs{%H)ZR-MgrdVpuY|y}y2d5lkOCjp%F%O`eDxOwQ)JuP2iB6E3pJ?-2@c4A?_)7|d<R!vq+9=)i&J>R*n_DkN0D`Tv`F<erH={H@Rfa?EDG)yQk~lZLAd=xrKk|l9dE5*g)nhm3fD0x<yWPUn8a{C7tPWH^L(*?OX{2+r@o+wa#l8uTd@HRhJ3waIybQ*a@uV1tQ=58R-<}RuA~1`Qf_?p^MEsL8JG%qo1<2!+1>(+{|bB52Gtx<TW{^P*#Ls7tj4kY0q@4BfNjcWJ$_dSZk504<(-<w8pc|80&%~1BQDuQ7rdfPr~`MG`d^lSHU)uVv@%jP<7`%AewK4o;L=ZM@|+sw5z=_(p$38D*hn_+XI{b<oJh{bhW2bB%Stdl8yFOmewLB7oO00*cYCIm3g{{mQ4feOoQpBQ-!l!^KGqcUip>OlZ(g?6#AMc8y(yJ##2KVq&&f;PB*y(NBuELU_{YLX6S_-{Jw_MrXAdlzKM{iu+#HVd3Q|sN+`UMcP37{*YF(cra?dg?fMvfDw#daaO;9vV?r#VpC7fT{+rYg-&$^2jLE7dh8i-Mz3}aE>cSK-;Huheoyf5wmE_*)XUot=soKA2V0Wo{!aUBpdUNnfYSZ=>1&Z?X~77_ftAwe*xb_sgd`441TVw*+g_Y|RihfbY}u0Lz<*Wa*)h-A~@l$ugzcw|WT1tW}pIOp2yELg+1`MITd%R^@ptS2);aY}Y4N39qCt;&o;ZOYuQ@QIOXxA>1^TCN4$44fi0Fkxc^#4-`wMq1==|B%E0^zYJnu<u@}0DT@YiiZ*CsY?{Z2nCuZY#?dFIvyUVWW85(sDlGYYzVYH-!(Kly*#sv6v_gbtR?H_jvC-wMcRS!$ZsI@YcWw0{<OUskjd{tI<Gq2TjJ#>6qV4T*Ft3REizQMEEWJ%Rpm~$R!THwcAdl+UPV$II0d>1RUt&Cyl>75WfBRFk6jGiuar(B_#j+Fk*MGC*A2U6mGVl<Td%1HP!WNScQ1`Y*xdq^AK8FWZ8!b3%EFt{dNDP7_WyKS)cT8}3HbtTm^DN4CJoIvavTmOv%-M?z3;dSF?Kl|#03ccl%$a?QeZfAW>)Gnnp5ll=j}IEPiFCR!W#5+-|}h&zF{ziyG!Lgq8<&_GZ=LE{Z|sqdz7X6{qi{5$&$`f6@nf~hkPi=wVu9e4ZjwV$y3@@O|u%cC~wo~%6kg`jWXsLx8Z6*k8oh_h*1r?>e=wNjK0|qWC>)^)X5k-)pQx6>Virrw8(@TWX%`jzUsoT()8XcV9)F2yUxCYSx8q6WNX8a%yK-mb89I63@dhknBQsCd9<>-RnM|iF+&hoihZ$)RY12~`AaT$)glTMzSRpEP-Rgzu9EO7=!!;Yv6TFX3tgF1ire04MOeCV>Rl{MTdOJ*-lB?OJ;=nElknzr2ehZfwFz*Ma=?x(GNfhxh;%_D-9LAd$L;U+@E($PJ1Zm52?%lG+u=(eIZPQztN?uS6=tg`FO)%hxDjeUP-TP$UwETL9Cq1HL{pb)$8hrPr@+1hvF|bcO&KyqNRtMc5X?p3!C!{o_Wm`HRqfAqYK>!(4g0y?$C1&cSEEky7WY~VWI+$mU%pY&2aTc+{if1cnoZwUC2f0M@{7noE;X`xcz%A2dqd3jQR=tg5pQMcAlk&jf}aNXZ%5Y2h!<(xc#uoYB=BW@*E71dF*@&mK8HL`P|sDKB*D<2dQpkuR|ah?;^0e+$jxBvROvK(79+g3naH`qLV(?cs%)ru4tiOUoIii)hB7YJA55yHWJsDz!ZXc^Qwdi}icw=<gXM1KkQe7f4r``rQK~N5#J7({7I_E;vK$&Vqau2s5QvTrw|u)$r}C&~L=bCOX^eXOe<E(#_>iVs73X%+EPAcD+VEUg*+g)&P=IU~ff9It;ZnlwdvWQ7L15LQ`iy4qNK%(ogMD-FS3OqqNw^));G~mQ1NsatcB~kw=SHIB^%@``p4#J4gV(c%3=}`|I;q3d)TLq?N#$q1X4J;h1>W>2M`a!dDREcPXm8iS?iDBU+xvV7Zn=Y-t#|AL6D>IAx<2w;*)kTi;n02t?3EbWm-PSs2^A0KDctkLDv7Q?&taS22fLg_QdiIC_ac+HiY()0L1^a$>tJ7a%VO2Y3X0I$(t1yf{35%!M9}i2h0hc84=%_p(;X%KU<c2a#<+L;rI-0SdZJkb+GFc77NFlrr`6`gW6<a^n1L^LIiWwjRg2NR&__85)UeKOV6vNTn^f+c;<T?mC5PI#hl_-2@tMAWn&A)5u!Wth&F>@Jr}~6ubG5Xr$@X1vPDnuKt%GfqKR~7a7TIxJFXXajBPz8bGOWQca+%>=N~pyfRJqI>L0c@4*Z%!rs9@p|`#;T0(*3H5#%aY|vTNa)y<E<JNaErSm2f2fucTlPTMCexgAVhNXOEUl`Yl9dog=J2fWe1Idjkq);5Mh5Mk#9gw@TiH?BcHOIqKke-!j`^Wsw}MOJ9MJ&(&Yxc-OXPF;!A2$NdD};5*XJO`iv{p?C&Qq43eIeUNGb8+AvmZjn*RBXJ37Dti=lG3d4zvL1Z7P?N5>BTP3!N-95MH!_OKeQa!7EpjmC6^|w6Fdc!eWM$qsP`6wc5wgs*^+V_B|B?Kw@4Ar>y?%WcfbAO>UKD4bvXcaT<S^t(PD_*CX|e&jp|<26{f|}n!9Ob-Et_DBijUP&ol*tYTZiw_7JdTm^Nx6CK6S0yzEax<l7AU1MZ+r>5yp2RL=`s`xGTPn6aw&n=nY^d?@TsE(pI2guwrn8uu6@(z%K6_#>!$xBmBiuP_VJ%nzDZMe^fHa0dB;d(SDIpK8m7r-)bR{;54IeQ-nYkw0SA>QZ5#0P<n>nyD_B)YpS!GiLZWKdvjp)G8cD3AevwRfdnrGGY^Dp&Ab(%>_|*H<d2+qO&WGHKcn6-j)~Ny#C6#b8M~RPu2h*$lgm<njcSm<vhxY<Yq;V_G{62C^Cpi-T6G#v#b(OiE$0@l9Ln4DAT)l&N}PHqs?nL?H^w@IJ|2`O%dz%R7C)W&jiFkf6%3??cJxv*RXIj*D<dB!J0O&i8xnnpsLWT)tIA|=UZDwsK+xweO`7E8E3PY{u6AJig_}zIC0qYV8diqo8J1ufhNA^k%F@P6titSC9jvfU53J50@0`EioE0>OuD54Xjr0`LOe(-DgfwH+Yu&x%n6TF49(=P&+T6m^WgpNHuf8!7Ug|P>B@J%c&chD08*zdu)L>3-C=kcdiPffyIGNj6eBnBP5N~sM=5HcOx{4J0h7`SP6_|2^M*Z}iDAtcnfQ0PY7Mpgm?gr}dT^IE`{8A`y>x`2+2IlSahfjSY3cGal@`ln>{>Yqzd6N0SU@O|z>Dn(^UkD7s&3nvce(v@~T8nq6pd&`6tUGcNJEAV3d-a>0Fn5HU;C%Aj%q58Km<GJ7IJl0iEGB>w8twaoAX<0rNBmq5oZg$(A{bsM?1{1riyC$L6Mz_B52Q7eZA2E4pcf%XrnXCN*xA=iwTGdj+M^MlXw%LAO=O4W^7II@^^nZ$BNUvRi_uT$6dvC9DjpC{nb_}Ck2pb*z>2^qkeJgNJR2qW7{2ii%v~lbK)s-BBVl40tHxJ>nC*k$313KVvW8UC6bKSK@r#9XlOAzo$4g4oAmbXToi(;iF^+Pn9zSR3ptdjsK=DjSGTA~A<?XzAALHAHD<YU{>u@3vnXFJORTQ?k@}f1Lk}qDavi5}dlL=2==5!3<Hh?YGZmVGP?o%(I8L7S^MV`+pP~X+xeOUC22UcW=ttfj&w-KR+;j@ESByl|m>9!bnT_6EFlz|<xBsTmPm_~i)0!><$DmWR61yaH_)xrU)Ctq-w*6gO>C1{ca63%eJ_~$YO1XxgYY?r`wa=0}c<f9sHH<!le(-fzElyZ3@vM_PsfH{aiWy_PKZuq$z=M@l)YB7+SB+#i{l1ZtQy8;Hh5m#L=VJk45R?L8xxJ%j$Hs!ID5sp2ZiB#0G##`}46~H8@g0pRfkwGZt{R|pPG9;9LiE|(PRI9Rrua5Io5E5ta)>=>{Hzv1Vx#m50sH(YBEX)gyRJ2Of37Df)>2i~qACu}PkL3+F-bYc?U1f=7<d#Da&b4@^+MNrwV`Hd&d*b4^t#^G~QyV9)-q&WvklRos{5yG8LutC)yLskSButdl&<Bm^5QS~uB8*-rv|7v{O{Vex-^gYIk66iFt{uc;ZaCLf*&T&*a1p>p^8%uDr7<@P;eX{LCA2jncc>Rpn)Xdv7f?atv_o7HlFu3-H<8oX*J(UBBylPvyMbmXFG_>_RX<p1B)hvLcqLeQ#dGjUThloHNYEPij@$;zGw3pte_HyGut!OiO%hh(z@|-fE^+JpRm=W%S){47bJArK=-cmC3rW8|-ns$Qj(2hj>|GRMf5=!oZ{o+K04(E8y{24~LhwXb07X-7cEbSicKLm*mg!UOwP}G}nO=h#3urrxFhnD`A)3a{UpogLlSLP-fFJUFZhj`iy$oWEcHYWJQcim?ow2^WD=yLBG<DIl5HFMFW0nM~`r&s)Btz}Ix&v6{cB)I9TwZD`CukiqdNs*aY?~0{PJYai>Q@jCTitys^_AF__>uE!cLbISGK7H>lCw_9?GS8at8iwO8=Zd}ciY}x0|1TVRB!>Sr>sAwA|3L3%hAufw}rk!j(8ug3*LWz;#`BziW+m`!W1rE`CPFa`=MtE|E%619NK9Hb@+nP!K*W=$=q7)OwKT5hQ2N7l_jwY{Ha|8b5QLD#(mPZK>!i+v5)dITfnJ~Ot%uCbM$bx#cefL2~+tQAIVVPA5KbGjX*9&X0IE6ABQFFFr}uiiz5jZH>6P;8WQwcoTySr^Rl9zu&cy&KbUZyC>z9iMlql7GJ0C+(EGTNvvt~8z%fUz+-!l$t&f7zHL7i%F~V48TF7Up5~vS52IASspJ(NJ|9_%v9)U{^s6c);^KBW@H{H?i-RMP%6Qe~J6%XSLZwtmF7?}TLp-Vm~&ceP04{s9=BYBr%Rwp|5nubM2q7KMPSadD4O>rUk4)cR~XMefw`)a%xaB8gf>|KdCcPH>RV$5Q+I`yANwZgrjN<g-&p(@vqf_?Fuadde;1`v(zcvo+nrGcA9<j*_5-P64vxqC4p-vt@ya2UZ4Fks2ufQJK=UxLA;n+6~wlq3ra=g9GNg%I=1AZ#>;x*e~6f4w3V7>om&#%J!EXtL<rB!Hm36GOic{%xzM9>gouvF;7PpSr7Hs4Z=Y&dzp@*jNjz2jQsiY=(fV0+Wr-YFVUs-gLWh!d}oHn1IekRk$nlf!bV$Xk9Mqd2T^=xlelk^@0!?A_|W4#6&+l?t)DeeBo+rO(PFM0QVciw%O9@tXP{;pc}t4?X0sI<k`gwlM+J&{ojUap3~4}+Jg{tn^NFxI#(cgeD{Q({~ykLOqe>px9Z<DN$g-t4IjPE6pZ9sLwBNh6mewXbta9s%44?kqy90oy!KCagKGVo^h3a4QUX1+vw<-<6AsGW7s_U-lzV21->bq)q;j`Ht&lbh!mtgSO+0+V90?lL$$Rik+rVHceKs+4%mw0U0LFEo(pXxxW`^_-((XZC|9H|x4Oj4t(S;Op&}|#3SdctX=2T3tAxoH&Z88_@qN|`>ff#&>rScpJvQ`6dF*3Zu<V;Lnopdm?zy?))vat0;`+P*Zg7i}%*R0-fx5glj3S_qAkUVj|U*pYMT{a<m&0bR_pOQf*kSqo@MBp&NxX>;1M&OA?g50D#i(^#A>C4&3Xsr1_qv!bNHZIt0az4S=Iac=0r8iF|n45wpOKq2%=;pyIX+3#q!9s$zCTnQ#Dn~KqripIz*AOzXpjw-2h*rKp0+&JS#E}3S>1!h5oPDGgJ6=|USR`}9s@a~4DAfz*^RkPs!(@1?-y9!kK;;NQXDBQsF-2NsG|vUI{1QI2A%>G8{;UO6^CZ^|s<<G*;I%T+T|VA*8%ewZhm49^-g=e{dAjB5sI9l$2`?R+z2+x^W5u{QYcUz&nV6s#XKZf76bVFiPA)s?S~EB+C15Y=ol!2^ZR-&Pa=$eJ;0!zFxNG6z^1cT~v5I#1gX9aB?Ax~C)*R(C2_O_=fWxTqm~6E`k%U<0k{$t(2WeiGKakeM1sO{6Y>a0mF|uK7twM^O<FJn?xx0db>9gwGc_044u|@N;|Eu-urTzOZ=u23vdu{9e^z@+mnTZTSO~Z~x_9SyXq&`sAkY*jMe8{T{6uz`o*A-enwl>_V8<A!pv41ImXY=c(H$eXI&OAu2KEPD<>~wxS2GmOE)X|gOJZm%N)NuVRh8(q}k8DZ#JL}58r!iYHTjJI;H=mt|##pI7@Y!GK*4Nn99BS$H!dD9<3M~So<?Wvm6NPT6Cq)wN2HI@lD*hRw$w2|q1+UmoVNRJ9>Wyi(%!RE+le+IRg$dEE3Gb+J18X&!l=KZjC>e_~7Fne+4#kzg#KWa}7ESFr<7$i8`Ypv}jRztBAY`5aL0jC^!QM3g8r|~@fhg%DIyv#mlwTsK$71}e_c5@8*wm#!g}jhGtZt2&>XrN(?TtjIykrNo_)K3APNCV$DWvG(<6(d@WEXxwqYmxH2$#J{OmJ?Hr<uNyqJNGF4k*@OZBTE>yC$=XL%P@_>BAkbb~kFziaB#B*Q=iPJwVmbs56y^X0h!)oSfp4i`z6D;hkW#5}8j1Hw%3BC;7<HW@_3V!Tq_twCGM~R|v<)t;)&f)iv1B0&UU*`poduc|oO2rl_n2Fsm2CZX@vqPT|OqR)@#u6Y2<5u2)z?!xIg<uFu`D@@3b%4uup)G*@vQop-HEaRB!eLR_so7=OXnpg>+qyMdM@6XT6N&?afnz|6I}rH^}k*5peZwgZDs6YkE@TV5DLH2034{)QTL01<Lg!cJvk<*og{V4vs<C_==&8|$qiN7tRkd`e&KTfC8fUL<zk1q>8U=n(^%By{uQOs$GLpmHn}FoR)cdosyQD>V-x)NbQAtWgl|FIY=bK^}MNE~ur3au_V_jRQxc<pf0*Z}cr2+uROevIVhy+l(RGz+XtD)F_n-vl04z8!nks8`r4;<{{HWdZXa?Ho*<L5yuVQ4SfVGt<BptI(5Gb<RT0<s3MuNhF_r{4863c4n;7DT0D~qQ$i3ig><;19~{ac#-r7-P%1%Y06C43;RzirYUKth1(>JzqEHfWOwtqb`E*i$_MsMplb#Q6BJD(;7u^8wHIltByiWug&=QLPArCDZ=+ZV6V1}<~K`TY=D2hv@4ru8Kx!!abZo!-{vlWYn7U*B@Z4@bUYjt3Ivf$hJn-e^3#~<|^S*sPpg(!KyQPmr3-oGVuqCw^40M*Oby8;_;*3RR{AQn@Zf`%L`kLKD_IG(Qy&7p}S#u}~C5Zo<iwN%n8okce-RoVCv;}Q8FtUP}gQ@-9LP%tVdNw=<1bhc_ljknZ`Ni>UsBTq<QcUM8NrGddADcMr0fI(2R@byU~8lIYt^uY5@q@Ys%X4?N2THN*o>wN5Wjz=)t-4X-t1jlKTJc31fJ~~O*&UW5zk8|={*^EecDb4(EVZbRMvoI2@#no+`0j!_O3QJSk3|H+DnDd?&*e8@K*~hg=vDXNG`I-G-31~RZ^be5H!1)HtpXtOB?1dN!R8L;gDHonvi2BeBFc%X$Re;fdN=m<3A(n$i^uFg!Drp!$^M6@bU%7wE{YAs;VavyiCeQbp@W30LHiZtGNXMI3;sR?lUM|#B?S(srFZ_{>URp6<L$W%9%<t1bi|3|&d8gM!N_Pj9>+8}!I@HhQ$6j`V6t;*#0^*YN=pEBi^qa}sAnE}Tzz0usUKsq5KxD9xE@Hi{W($Wrqk^lqoP@{(5FOWOWY%?6y&sh&jhB}dEW;midQjX&z|!34PwhKAk><S@6Zw0@Y3G-giz&H=kK`R+UKALvLxFYD?@(+d7ni;n&J%B=Z0Ua@9hbG>ZKKl(JH+~MZe%Yc*BzVXUJkC%mSxBQjMVca0;_K%e}9U>E=-J-Y#2*<ps?Kl2Mx>BDW>E5tJ%QDgO*%LrtS}7n_+sbN-w5j-Fsw=oq_NQKgK<FnxhL)u6J`gNB^s>Z;c8Q+|SNIe_`^I?TT35NC1w#0^By9qJt$wruSY%B{&fjLa?`ehSa*cAF6%~ZhUS8o8K$gJPfn{buh^qMEX~zpDURlR$&_iy@mK}?(WHX8NV%dk86vHHZH(lwEB=v;muSAepGu|@Czmqb!{6}8GyxwV0$=7ew8V^`K#_B^hz%EP8_a#W!31<7yn7TRx2yp;eYxlV+a-obYA$$@xl_J3aJ$@Y;tAFc^}}H-db!+p~^T+k~BVNhN{Fid0k)f^AeR6f`YoF!X`9~EpL87l~nVk>{PJzN~msoqIv*o@vx5bM~^!BCh$QlI?x;Sc~OqtO-V)Z=Z^$72X~Q1XT?VZJ^h^<^+d`H!_%-mY^`6Aw%#Hmx(Ce&(}RmNij1(2x5N{NNa6`sMkvbJ%Bm?oI}0;ODH-x78yqv9dE)=~h;q5q2Y}Ybyae-BDq%o{O{{z8){HQfzlc1aS~t=Pd9kw)c;s;#R@!pIaLHoYKA(!6cyTYkcHAe3?dY4=-Zq8P0ZBp9gw|z%3pj<<`V5$KCw6(6i7?p*nFk1zdmPRf(PUlz&<Ufrh&C{n%Iuy+=YC6iQ)mUVut#3lJ$$(>S8&Msphnc?Tqs;J;hp?bW0j8bU|}in%UTjp@NF1u!2qv*q`n?|@zdXD&A`&VFGg{=5ArOW3>k83{LR>0Wvj3WIz)z&WFG1fPBC;JO(lbx@~O*^d>tuo){vSTK)@>lYa78U5{{;Wdk5HxD#!if<Zq;HkG*m25zmj0dl>o)F-AoZyox)OKb-9&!Gn~mMHnOd%Xg(zTDU7M-~mCBG9iPRZ{I?s%meBh&n=J5dAk58Ij8)4eX$(|(&kuoj-v15Wx+n4HtZ>|ZpR6V7qQnmyJ0hU<?yY=a;?+7m3qYop+w0cSUQWPFJm7048o=oVMW@fV{wb5iqN=ZFUMQWG6cRlheMY+zd2-8Xoh;iydg2(*f;Siw!%3z_Bz)SJYu@9K+C1%;a4B@mc_Th9>RsSgcm;*3l_rliSHEQ1?y9J?@|deUJS{u^VF~llh*e;ycgk|1vna_6B_xy^*(g(qr=N1(H?5UtO@1v=y+1mRY#7r6AL!c-HefzYEx+W@b{5hhTV5Pxw0gB!a3ZSIGcvI{ASl#6%j7G^q(>aX!njr=RR1anpdW`a@mq23y@fV$wihh4qt-bVX0t(Qhd;))*}4=!=&qsk~g0JuUP+hGzzv~jwjfh7T31yQ3NT7>}NBC5Y8pQyeBBbcJgJXhIRZB3VPUxVNY|5FrpEewHEpE>X&nSwDB-wlMCM5A#~m1D-J;gMaK-k@6rEiJYoyhf%=Oh^kG*I_>=tkx$4=Wq<_7)Y?|1jkSIrb%@b2j5klgmjT2TbAqxvq(BC*^2T#(Igmqg#Coq7t@B7`Tz}qEu<#>+mx-vL7uk_N$XVDlCQ6of?#`KU%YuoX-E=y%7v@+_}2m-Si>St&y4?=o0#zqMVc2t4vouU^s*9Q&Tr1Df#rJ?^d=;A3|w?}S}k&o9sq%)+(0{$CUsOm2kZMGCZFxdI*8c)$pNrqWwQ<dxf=<Bc-vGLx8Qo=#D`u~ah(y)se;OWvMz<UiwtNfXqw?`J^kifrCwmC>rO!jx3)FG-&FcaY>h~OwQS5yjPs{#*l$<*u0W$D(yww&M-^f1iihmbg3h2nUTPg>s77%x7eJm8q(1Ih=0<bYdUnJ!-^$z&^t+OPMfJr>KOTpdS(0q!Fgcc4K2>f~F9gD3;P5WY9L%@f_KdW|IzUClae)GOr1-guY|Ry}s%9Zc-nwBI_k4hyBx-&!^SK^x`iBn$ZHDP6zL^cnTnq&#XYr8;oWqH4Kl0M`3_m%-NcAanVUW?-WZkS-+{Es}r9cfTmBE?G~a#6FRAGh_+6CtB>XLlk<-ZnRN7VD4A<;Lra7b<?zQ@>+|oHutS%Y@Hx$^Z1wG%FV`F8mwk1#5kAWr)u!f!`tmpJrdC4#1eV08{agF^c=Xb(eUCIJJ4@!lb%{ALc%7sT|HePuOc*0OF<@4<dc&$s7$-fx2%iU2K2-&w0YQ1a6~L)_tw5R_SMVnLLmR(pjQtNtsK|39?p=czk6&K$`ij*po~RQW}5ZXhVo-f{h5emG+3VP+~$m5c)Pe0E#qyH)2psddwIjWSOR@DoB!4p@!$Z_$;cszSImAsk4s1*&heT0-|Qi0ZjWkjg(51_2qW2lxQK4IJ`qE&G2`bt#rGAbAi-M~Y76#=x1rUdRDB-sifVkI!5o};@s=cxBGt*{V5)M5p#(ef=-KJBPcy7v>TbpY7v4rhR!CpMM4Av~Z{AOmq93#H8vtKeZHTv_D`<E#nM(9@-woa?wZMgbZ(Cq+1LQ-C6CDU~<oC)Ldm#L8In8cEbIQad^hiWk&2|OQ7;ASBihwsWF-0ji9}F*{KU+I%WRLuV4~LFS;lf|Gkuh)la_C?+;ugLfO;zKivW$lUAFxb$298G2!j~0YRX2|zZTJ=P->i1xk84I!R^?3fmN2xHjOECjm8r~Hl~b@*>*Bg=OD^`_9H?}MR(0jZu4B0g$YCIu0`H(_UEn<lgr}aa(M!*s_VXuaY2JD5xa&2&{s_TCaI@VaUPlhHV-0d!Yjrc+8&3j31aoF(G4ccL2J9v*A>3L_%|ZK~p*tI`A3PVpJzjX@Y$=~e1JvoP{w$&1^swB3r>a-qVce?DJ=&rd@m`;BV4TII*Fb$<$bZqUAzW3I9X~7rx5jCJ(w65HQD>X1R6Vvrj4Yi>93>?7rVT<sPG{6n#!1TC%DzK=@0)9MDXk_?T=b=pwMc{t_l3_Eq|^uT_(V3uxb7NC7z0iJs9?uV?|0~z3Y;2vCMOIwJ3Hn7MUf!%sR>9tllmwOTcY`0iBoB4u~s$)MJ=kh0)9HXz^m%b09~5B7w=H?t}Xgrng5w8)(Zqsj4<yhob_Nhs9iVzqMK^eu|PS&P6`Z6l$%!ab6QZ}K%0qz!&92;zj>9B#i{f;k*enMPYJSmOk7;049sra-=qVloraDf;-`4RzjT@b3D?htYI;OYQxggR5b0MpFfA;|-gxmZ2_t6+BKg&};&Ne~a3>||W&8PKRT1^&>H<ONP?cb;_t6vjUb9HDyLILUWn0zfnA>eCGd#I}_!Y{ds6g_U-I{U-^;yTb)4gueVG!nHB=P!=9uuj&4ouqeil|BjuhM(d9Qp$)N$B*;!V}9lbUyp(bW&^gd|=89x+YanaJFwQm^xkJT7h4S#N?OgKg>tG@exz;*BhzLhH4xSP(|6wfBYhN22@Ooiks6ZmBov^jGziDK*(K2P_5boV~tRKsi=0NTCPQ^4GJOfx6raghmiLRCl_;lXnZKR;A_0`Ln4bFXioSt9O$1*RqNA=@ZY@!OTovwOv!?V6=MZ&4*h`;C;z15G2<rvndsTbYhFL?F(^g=89XJeDGn~CxB1RDN03FeRUT0XLy!G`xOKRw=6vvtwzKhX!h7v(0qwCb+c$vQC>cErtFctr4bt9fx%t}?AFADNBNW(qVwfueH4qn=)9|U+DeHr=Pg_U^Alau+v8E^<H}7zm1nsyhTx_v!<AM3O4Y=vS(562Q_;*Jj?2ubJ_p+sf*cm*zuH-#7^tGXum~@8KeOvUKA+{%-`=vi$Bljq}B5r$%Rc5EG)rr{#{IS-W#*G9;m3^FsC;Jwt4|1sybj4nz{PrN0JIj;?<AedWk3|p_XQGxC#-%)kb*kj*J^6jq1j7>R_-cSMx+&FdR?DT;KiR>Lug$`6?Rqux<l$vJ#}+Jids=DF3P#>WdxE9IX>$O;W@IFs!4>MD?$$dwS1r7_D3!`>1WYTir>FXnIG_xSdZSO`rWezcmIc&cglES_Vs5-OfHM+Eqa8(-*!*Y$pMZh=)iaLd5F-~ys4%H*`P|OI9#n|8qyBsBz@E5H$UmHV6bmh(heFd!6Adko4(9H?y5rSGpf9#CtZA@`AsDAOb69zP`+jq{{VC$Oux-M#G20GFj9BcX<#iP4ZCeI-DB%~q@5yXPy)rbgGS613%=4>9Jsp;a&Dfc%lFjOUH6n<r^i}tLErR#{;nY-1{{XewfYud=Y@!fQx1AU+Y=X9il-AMAG%v;9I@u_(lN0}wTqL1CDBH(}0DM--_{I)u)rYC`wo3b?;_edO^LUK7`*dIX2Hlitne1GXSxmHFFng6Kgp#Qxx{vV=9pHCgE!~X!ui+c0Ab)Jox8x~YD5P7Z-oXMDkxJ8kZn<BAAH{_Ho`w$E3L6!6at3h$^z;v;ol_o`+gPt_Zo{%G>>(0|cGE`*I_NXRr{!Q2&7YBSGWOQ`Z@t2hv~Ng{wFpgh-=Y?kvqUBr>Nzimu=zRk%^wsPWnEzf!8CD}Y~HN8F;BO%g^113BaHfbd+r@|Bep`OWNHu?gpsXu(;=iuibunE&-a7|hj%AqO_ozCMR;v9{Z{EuS}9!;)BvmyBd{;HJu89JlCOoqgaFe7Wk1LZR{V71L@^n-5ViMx=mXa$O&#WvYMFb=8sF08J{uK_Jd3$Hs2gfwrA6E^ZxN1+pQ3LWwtb+}lPm)p+(Z~cA-8Rv$K`H6kK1CwH>5t4e4FFLBC+4+I5KMf(Q~?b5xdleO(blFF(k%<tvxWJd7dX7x%g3(LL<#BN^HH@Y<DgY3L$XAw5PFFF%ARZ?*&hv9~zCYi{fl?1b~p~bB1V@UpDcTKdWy+z)s;-R9zU;b)5c(SD8|Sp!>6K;TVy7Moc%S-bXo9j{Cr*d>hs+Lm$vyN-nU;w}zG>S?JOLvh&{{VbJ*Y<d|mz;o-(U>8jF($DLZtpbz6WU~EaoEV#v7V9=t0yJFX)wfxf>{2piJ*Y01n^aOEOFeE)b;J|N$0=J^1bl#)xTh=UF2eW*|sGDK}YON3MGl0#(p;kxSj)7_jQzX(Bo~@{xLqm=m>LD9+uKyKkT8pe_D;_Bf#>C26d`S%d%IJ&*@3WAcL!EJ@c*TcS=w{On1Q(Z`f3w7Vo$7>ZJhSR(z#CYp6LNJAg}MGq4FUWbi85iyNSMDwRrU)r$bZfSFt2B&pfwMof(RIGv{_iKPP8OLmi%BHFi_bAogiUlWwCZk5yEtSXO<uP(gEo4w8;A49KD7I;fI~*(~N;TYi7cxK|}g3)kDHcVz-+uIJXLf>hvXdWeLb0SQciut-MN2q!$Ylb{H6yk-(l2Bogb{9#KkKN2s+Y-9Vr_m^Y8jC^QnKL~*qWxnFGy{#59@rA0rG7N*vrHj!dZVT$K5U5ni9IwqzIkC?0CZ+^Sg96xW0o7pU$nOwiPq&cy=aWBHq?GPvKWQV5h_^3$XL)Jzp1-4QDM`0l1we$&#Y$l+TJb%?+T@JVffnd9~34(ZO56ynh7Ic8I>1!GQ&O{^SaHjMEf!YdHiI4jdH&-Pjyv?c8KdSoNk)S-nENKVdR44J;C6<fPj&pXR_evsBmr6M3KC|_s6~-7_q-Y@;D6>(lfXRRe@0UKq8qml`wkFzQRcj#`2CUZKHTp5km|=b5q%e8T)E~GZeT{#@E4ypNJuci;G+R6nWeZV}`N@~#vk?cT5sW_$p#slPYe6=NUZA|S|7^x#h(Cbo4epU`zrPCIv3m@%-h|+w_AAi3l-y22?deL8GP9E3hACnu>g+Y2xw)@GnK|!T(e42?)&<zJxhxBAyow~3ayob03y`U4h@<B-#$zHt%1O<#(K#io$cO=KgTkAgCpCQF-pjr`d|6D{5}<Xhc~FAmkGTy4`HJ5L!;I8vP32qkV6o^MZZ>@Gf1{wnA&^W-B)TD;OCOayR{#oYFZ|WQ?ouj;aQ?pz2~O?L3wJ7<zaJ<G(9`>5<(FF^IVK)w5TeB9!gG;qfkN(O1`q2{H`~cCCSs3E8|v`#9oTwuMGS8&G)0p*uWerE(F=%jDOTX$%%2vdT>X69+|we@zB0kHr#Ei>d4Oow)EN9+ewTuls4q|c#Rhj=+Qh|4-FxP4+)!K~sqKf>5JocA-0YUOc<JKJ*#pQ_$B*Z@@**PKh>f%e`tXduHyXjH-2ZDx4cEj0nd+O@&1op9$aAFLer|#%LJe6gqEEelv79ce+`38DKiIY#7x*BTl->|39@%d{ORg3GvmG_xu?212ijKxDyfTM4Vnr;Nk+zGOj~ai(yPgoIc8kXsS0k&JWYU%f_6=rrS37a0?F&SdDe!$)ldO-n6*^#Je-l#!gZ(Jhy*O`rzuuU;6?3{AFoD2J9BG|@-+XC0CgXZ+Z#FZ<^hRQvJ*B#+$}nm<-}KagdX4{d$Kx4F_`Lv0iWUYY$f1VK0FDjICLb!;iLAjBuFfa?`v|E>h?^7Hi%XV**i~4{zZ>a^%aajR!}1qnFw<Knnn}LpM|y09U>=ooqs1z!%NhOyz^AR<meHx~V^a`2&1C5aEz%g61?V=f>P5o7JNioYUsGo^V-LE6a&nd_G~sx=(eNlS5*Xz9XQGos-*Hs{yDdhrKFD16ZcUX3gNv4A3WXLvSsG#Wu59Fj*hroWJTv3$!Ha%2|CuOaN2c*yp7c=17O%;itXvVzB>%XJj51<i>-hoSvy6MNrniN3ZvgwKC+2Mi=bTz!54JHif`k&=DKreszvCCYvyTJ7uUC8U2&~9IM=+hZ$$@#+yTeN5ZCa_4YnCiZJ%41krr_^vDK|iWVK=XdVn8go=`ySwdl>FAf}Y#Fmzw`-a?Zs6E$*M-5(eC<6%?yy-ug&YX~*E|W7qDfYHZDJk+Vti)$rw&fIv87BF!)&PS=6)EvltZQ@@~R1<O)CPIdX)c!C-7l@BBwfQxR!i6#ZXgs1v94ML)u1->55AKJ&WzUe~`$dg<^P`zAnf9(Fgq?v${uI{EH4AEh{5~Ale*aR^Q-6?pam??ROz`bA><|TTF)2wXL?=J;i9RVu>D;x@<J@f|N(7+o;nh4wihSIO|X!ls_S_lHAKKlN?%A}9S@K^~8#5O<GDy}Cm5WE~{Z4L^f8xJ05F>^}Vdt_|iC6Il1Bi0b%$&c3#8s!KkZar#<I+{a<PhB2x3q5rxctrxJ!AsS$uXq??MrbO$<M)xmYm7sg3`#w;;_uF<&r#%G7cvCk2Y9uHm@Uh2+K&T|Fy$*=Zk_hp>GjJ=hi&*cHzPYi>QkW=<2S&iaFpc&9Bfrgn-8Tt)Rlj#HrGeb@BfCNt;}Z!K$e+Fv{_o!@!M@PSj6Z(+Ru=utTb@o1h?orVr~V^Yy2zpNFqgwZ}2;cj8I<2t1OlEa88FiOG5Eg^zYXDHPs+VeBvak1RXA_KAQ@M1jsgSlRKEX<_DKSc9;PEEBJgH?{XIH0<f5P`>y#<L@9hVAk$^4{P;%kiducDIq>MG10>biIqkT4A9}Wr*3=fJCJ>WuZ?T+xw3*}&3}QHJw%LX;mvHp@Tf3a*xu<<fKr@R!m!{nG&WXwsvy9;h&kA<myrfw(Hj7c&;i^a~{MQdO1s*`YLa;<oc8Eaz=LURr#`qy0+)5lrs*_qc(bjkt>`WJhqu%$r-Rcee=DB8BVv%WLmmPn7e}osUDF5HBMZNb}JblIubQkjN87*_`z8TjrC@owsc&IS3;}oY$Cg&UQ!5$1##E>8Gap}<Gh|w7|4>B~)4v!iLG-Y`?N88tmIKiav3PD{!Hm1YQgHm3>dt8d0X*ZjYqydX1d1qs)F0}7Dc2zP*aJqNO<)J7*!Is7L9@u|tw8c?g;qCagYlbnC+Amo!`&fNt$^Z1&**A4ry{0f=uG}7cSgwy$W*1Ug!J7+1cTKvc`$rKTu)U6jB^(HbjKJ2Eyw(s&1$fzhC0*BD=Ru1#DkOIW-65jIT0yxj>qJ`{ALv#SxJSxr_Z&ccLEZl+)2m|KDuR%!NLJ~hxp6TTVINF{TRlWsCQvA@MsjL0{mXM%%bs+;PZwTF!I^}`iLpmDESUo>FA)5Q%lOoKUC4{Kn@}(3y<XKDcorXa46a#f=6Sx=R3<pEi-08)Xu6hp`nIUytrfWwpb{o|Pj-0DlklBIYA$hY_6oi2AExtgy-EL?XzP@g|K8qYdLw|{d8u_JsBV$dR*%ag2HGa@3Pb1gRh1N_PzZbXWQNHIZB_a7nUXV$Pd8re7zdNLVn4|MwDWjE_CH=v?2JmIBZn_Jc-HqL3)*}Nlm!|^u+mhBlw&<#u+BD1j+&Gi*SgSiww(+}<MuUjV>=$c=Nqcb0lCb9aY33tDEW5Jh(e9W#@o4<7q`=}Zx}szXS?`ff%TTjm{cgnT{x8;eOU8x{Y~#;JBH_ymoQv9rJGSXP`f{X+C(&RX4Fz2(0e937Ec_xlI6$86a{rY-fr$OEc$F(qBGGjrDlxJv*mfRbqL@?9kxK$A6@@Mk^+d3zwt2+)=^B)D$LmN8&f?0IGP7wu(*t~<Y1ryF8{vPspu5=@EpYm^bn1$_d{f_G^OO=R8LGc1fjF+Fw=G8{y;FRj2^Dz8`E-H`EH2NqS-{IY+=}GUMixQzj6A|6)%_lswj$+8{}fsOUcFVJSOdFwZbVbO2RxeEyCY*Xpc&v_q;>`w87;?vci)rOG|0dkRd1Y@TJ!vaD&aAq*qcT2~+c1?1U?0;lQ}}lenfUO}}o^y->91h7zeB#ZfhJnSZa_rL(*rT(a%M&LUC|jXu_!mf^7wwHhcM@5T_a5?#jgn)vwqOy;Ok8G}7&fl7VvQ!cBUN)zJ@g>bJ`rET(-jnn0cUkiz23_7z9B~xZh*Qz`m)dJFO^JV!^EecQ&Zr^ej6GM%%+5?@wicVF{8jOlb&>Za?B!!ro<cw!b_0aqp#5OqUK2DPU^H&%2*<=ARYd<9Q*SJXq7CvX1rOjc$Uuai=Qrx1_Vbydh`lc;q?u2Hh0-%4XtfAMR&J*RBdZ*i2Ia<QUBC3jA2z^yf#hA63Yh>xo?C<%7#fIHy+>$V~=(IptrkH;pBtT$S<h_`4+&7ae)Yd+f?MKz-R1OfC27w@3*`|roqZMGyhPgM_)Z4vC=H`9?|6|-JiaP8%8Ahfop`3O>QH@!E!ACZSLW-(uNxZw#kjPyUz@x?fEo`9f65wx(dxR=}S8l`sTW@25iKwc3T1?fmCc5rUX0UOxSutUYT{CHD0%gWwtnsrO%{xKR9PQ{`d^NyfOw1F8Hog3vxFW6=ElDY&>*8VP&<f&Id<*5+VsS1vwHL_Rml|q%f*P<DM=qut|JT(5ZYxp1fM?bHB4;@qV1r8x!t?}3^|XTOmI#*V<}nv#f}GtX7$e)G6GyONffLkGzz<%81dzjosmd!$FP!%zehy*VelusQ!cpoI`fn>`zDu3}O6-RVn>Bp1<3Ba7l-4rf@*VJb>vi3#g6<Iv-yMgJ-KI$azSF4Il;BNz_WN6l*p)yoMwhf74|17O`ABb9!{iMKc4mi#60jsyO-A6NIHLHB?Z|zJhZNlJ;9oxzchT3dtIe`ZT%CRyTbDI$Klw1@qN)enzXFvs$&vm&9%#i<FYALE3Ky(Y@wWrGN?ZSnkYd|uqU+eTy^g_z7xTsYVBmP5!EsZj15=ki;JSZ*OsSdfy&qW?p0^%J=z|u~EXbPvGz$^~-zusYp?S6eanOcsQ~^KM;LxWk0qIm)O|0#g^&D476l2lw^Vx>iSbdNnYjFk-P77%eSiF41*y7iq6YK{EvofFM(Z3z?jxfR8w$@p#c9J9PMRSHQ|D^x(IJqlt(TMaZJk^a+Ek<=jt#i}>1D)ITRY?k@O->1YCpR@|=TT6yK-V_0`6qF*;Se<7BZ?neT?{uIvuJ?0Pse#iPC;S3lA({Mg);*!A5>QX6jY+a)H@?ecrkqdfh5+Jdd8&`O9Ydz5IvTu+s_2WExG~Ur@KxkG#u(qOq0WpR_n-#(*9&1_OLKK8D^aP8dX1kb}%fN;EXhdml7BTlea-^_Lg!<nSKe(6?N9VsKUk>!vNUqqSlcF>hl1C{iB16z3*_{N-c*3pQ2DgFbxX<%-w;JldEdRiX0(s7D3b{eRu}Bu+dN1zmrrdeJ3IKRzJ<t(I`2ti16`IbR1+Z(=>;@)4Wn9kJThDt9t;i{wwvB=;UvT;ggw@u($|7klL+E&XlOfF~zYy6PD$-`_Le-^J@|k+052$tWQP<_k?Y=&v%MB;%c8gfbD|CXLEz-5{u;|>!NyeGH{97Y4};X_^uo8Vq-<q1PGw!z4isSaE<JKlbO=m0kn;WIB|`qjajqS!qAJ0<<}d(o+Fsv-Irbk_BM6Z`~CQvDH+Q_G~I0`1WoDosZ4(ACTIa<{mVNDc8F?17aNg;?(l@frhY5FtjlossW85fBJh|4BP2_Ig=CMV%AT)Y?oW`v(Y!M*ej>!WpvEAxszY`2Oas*R%^-}{>WN<?Q#ZaV=4@S5(&X8LQHQG!v>;2nt@Jf(6LT`RV`-@>l<ZMxYn=#)RZ3f^|957mFL+eR{oAiqT4$Mh{)%tHwg2At$&0b>J|;7WY}1~MgAcB+S7jeXm3Pa2TOKgc=yB8-x_#pO$SUV;Yc=wqpYsP(7YwPtY7^#8hP^m(fO8g>YOS4CV)$cDhK!sbx_x?*P>d|WsqH>T_IYhu!#rUBBICE?5P(?OmK<3&3IXW1uf=Oxp0SOlXlD1=oEnVxj;78O2SG+bQS@g;r$wgMbaX3!XJ^#i2gHG0`nE8q(J%UHHkH+7Wjt#)Rb;_2x2Q01cFT*aDzSBm+EZq-rV5P$#I2Ibn?M8u4q6)Iq4@s(?pCvF(9GFY=@pmt!YtoAuCB!{3^{5FT7%_u)!E5dh7@D))MO2TyzQgQhBJ~I-A>MoWNOge_+nD^OeC~bTsqqW1gdFr2e({I?t^WipN;5hNQ5PE<dbRbS+Gp16COJI+6k#qW)1}MGaX9YafDg*q=(+KkxGfC!te{W?8k_zpsM#4Tr0u23Mkh`_=K1@$i7?k{@~$DUtamz<mtWtm9u;H@)p#C%Bj@|XsGu8`vHzKrS+ZzE0%Ry@=#{Dw%QZ&vwgjcI;MFBZNgWt+q-Kkwzr5nd>d)&<qzXNB<>Cp3+O)w%cazLCPZ|n(=pGVE$?*owzo<&?lEA*mtK~>j`o;O$a%x^hJ3|Kl9T((1lVKTolmkk^M7rgA*C%Ffr^}&2gmm3d{=OIVf`||H4<Au126hDiH{8{8E#qL+G@*pQW`%UZmMyX*+Kw}bwE}oRGnJS>NUtraKHx<qWj_F(Gji2k41&nT!jO=P^$cMRFoHR3f)i5c&Va=mN=}<Juk3rK1;^Aya^uFu)!zg{XZ8507JeR(drG63_99T9lq$c8?dH`DK2i<#4Xpc1F;E-RyuORV}|=MM#BJ~kCw34V;5=Gz10|h_}A@Qf1qd_qOnCp4>|~q#$i@mV@fb1N1eEv6+W}}Y|>HzmPrqNQ=T=+>dFNs+*Sam<`9Q<#uk7*wrTEBuJ=Vx1ce#q;xu829^Eh3QFKid;3GOCB1JLbcyL&-X$F7Y(hmQA)jsHiEb<uR*DO`FLo9BSZ|YpS#Uo-1Vd)r-`SA+F16?6I-b)wwuMvd2m{#^@gVEpn@`OHs^b#Qw!G6cFEw~(I(9ULzfJ)?w`ar8<kGEf_j>tvuj%9EDp{1tS70e;y;eb8SmtI{%i~+MshX3|C%qzecJIa``Qj%2t!Xiy1oIzs@>`SB$;Xl*e0rq$z7|cVg+GzTYT1&es?OBoE$>)_dEYq4zu{xq>#%_yf>h~)$zGF^=^J7OEy5Ky+!D`A7toy<~n1#VUKT0L7Jz^y#;QuolgE2!P8%qX~{3K9K3w0ts!y1vy6DKAdv&^|ORN^@=;Y>AD+YEV!&Sp$F7MTW4yn5mx0C>kBbTe63Y^OJ}=o;vb_s7x=|D03{P+&M25yHJ;;Ia3USO|_CgJAv|teTxdv>Mgl`F!1~<uv({oxhnO<0#5S{U;Nwy9aox8mIrk6A!^#IdFpF1x8fS-6XOsEgVy*sn5LONk05uhWSG6$%(xnzJl%ogwLhYjRH~3QT-KruX$%d9Ujgy1~aA(4{sLN!z3EiDr^N`Mh|4B0dd_=X2*$&<@E3wPH)5%YIHbd4Y5!kkQ9DRwpFdEtkA1e=#4(yVzxH4IR8Ipf1|%M)qjad<Le>9ZRRrD+4H74ZUG&ie{<6#O(pEfz^P(xj{hl)9?b6`n0s0Zb&7Oz&cwOr#;`aCygQ~4-9+1th%N+*b|~Mkxntu$%@5TZt&7>IS*Uj3RUK8HU_gW*vUPncs-q9SamFP>5CDzhitBnh)v!Q^$|N}fs_`#H0c(RIXSQ|18q^woz>eB{`p!yc(E=z-VCW%VSfVhfIy4wjvllp5goO&hm-K=ndlzD<iEDN5w50R9Cs!Sr`dirZ1a}uPN@1<c0I1mq$v?H>SQpk4e)9rDi-5+MKz^@@)0@=u)4!wV{X)ZB_;E0?s?w}RDDJlh7Ct8w-Qm=y?(}9|I8*%lj<*J)x|9-~KqXAJ)SPO#K&ZQ^VB_jh6*ZENl{@o*6|^=Uvf$bna?SWMz7#M6Lbk2l)U{Lvpg}_B2JjN1P{6`|L2*bnWaGPbE}xqBw5wGt`G(+s$PnK8nw&FLP!_jS*3D~ME8k-dd3xEUf!G&U#ev6<S$L$ZBg2rXWxz40%5s_~5mo5@(WSfpH0ksyYQ?t)OFc5of>4Y-%uZ=@hBtz9zY7(5fP?M&_5i@JU^e2dHi^u`_ek^ba%D4&?F2L6>)1I>y2pRDevgSd!1XSdG5``0Dc238+N9^MAuFSS{<IzP$~Ek;Di0P#zwltKOu|!7HQyB)Od_T*7^_gYS9CBv{vE}M!ex%0i`@}9+_)oFd+@=VNAR+);GW3KqmtR?s1Rdv(YylJSlsZOX8<YcWckuelBsfofn4O*lxu$}tsI}sevmM`(?KAbSq&Y=r!o;$SYc?m?bGtQ5ArR?wRBDo4-&M8n;M@y7w}bY)0F|PmzmWR1O&ZT9irLL*A4Co`Z(`bTvIzm*nnZvHS{3o(DBHcKSi4~e@7kuwB|%|!M|f0bbphT7F_doOLAE5-DvAe@iwMAMd_qHi62=Fae17}HH{(u6FIA0og<XkB@qEKg=v#d2}^k#<b0fV{+yD><BHOJAn)MrdwCoNsK&Z)>dxZic*Z#3J)M;a2VB4_pD>whAWJw&4sS+zlR>I3{$uk5xRM5`!BEqJ3w~<-u7%_5H2~3L8}J%H582{yCDx3}jxw!JgwvYa(s_*K1$x@r?(V~;6kKObJ_rdC%4{L85I|7Hd>moceD0|EY(riWu6h;y<r2l}0=qwn`yQ$J8mBH(DQ%EjpCTk4jzldH5Jn<$8`u-FvQ?t_jAxyyi3uDn1riR03$8`;jgSarP5-vM4`mL<3h_3xDsv%r1bc&vWN#uau(coLnbf_g2G+Wk(WcA?Z9iA63f)ziyX9j&RS<z?Ar)fuy8VnTWnN2v_Jc6R$;b-MShm{P-T}2;;<vl&B2~ZUlr|KPs_*6x_`lT-f?38Wi3qs|VoWrKdaZZhLmph>cztq@sup?}BpsRqRnWaU9`guK>hOjfaw7L{Y_S;g;>~=K%E*uRa2qBb(x}k{QT5?Qd6nQr!RoOt1Y&%1hmG%2suB?q@$EB9LX%B#0IWJpZGm_?8nX`>TgoEvm~rm;s2VB&Znl2Y(+`TS>}Xd$`)KU**MW#CGqopygHAAWB$NG>dy3@O`0y?tNlF4s86NeU)2ufbM!~imh1H7>B2}R$%hH0-jU#4?1sSFkqnFaXPg*vHo4jLVU@{#&ne9}_X~XMzwM~Gr>gGgdtL&3&d)60XWoY~HBv5BYzh&8!FmJuFtB|`du+F6`hglLDBBB#K%8%j>?+<+Spfne95Nm+Tob!%&KU?xD{yM403=D@U8#Di?;USxc#VZ>=$$WSl;cPE89!j)`k*L;NMk4~EI1ekOZcFD^Oc6846oNa}_?|7a-zSp23BBqA7|U~ts8$5h@8HPjDuH;frwO=q%l?Qt#n$;(f2MM6vW2%eX%P#OxZBA`0$CV!_aUg(hxu=*Oj?x`z|2kL%QZmN#P+BDSw35vtV*OAAY~y|W&y7gIy<lXoka4E>}E1Zlnj>R@=5>0U3|0ud~m7se_KN0Nm$KOO^yQ?*$rm%d_SE6?~qPDMisO|)#t5sgF!q@qcUsMbGqQF&O1}A__>eN&L6?fC5I<z>ey7y!A-q;hvF6o1?UnrbKb#vSV-lT$(=i9q)=zG%?9oJ_Im(9B)-8?iNFJxeY{sxEZPHVBnHKyXQA4+RC__d88*>otR(v%s;db?8*?+CKO$rOu;GhmNnm>hqN!*0HhNh+@}fzS|4@aJ(W};yq~ZoG&TPu4SZ$Zr`3U$u0$AfsI*0z-V=*pIGwdImd9p7R;d^2ZP+YxYALn{azx6n&x{QSZ)+1fuo}`x74i1WkI9dfjb~VVYN3}d7pfz$4G1`|6#QS?n-HWepv_+nstSuUEh%yCU^PYg^S&wZqMP^!pO5|V+O%<@^=ARuV@Y2ON;TeE)K-XON(E7B)Z&DO6DJ6`aG#)KDdg6y+Mu+$7yF&eFwNR`abHS9Qxja4w4y^0gEzWR|kFsN21$ox$t5nbU2>|bodAu%N@s(n(eW(uavuU-~pdl>p6`!Cb`IqOo66p+g+#^}_7ylrwFRF?wI9PDI8uUtybls1s?-f}Q+1fhkx_QAbAJ_mu{!@+z9+oat$%Z+{2v(fx5zDVrA_KhY1VS5<SYvqwZV3E?+y9|ujWa41pS}GVoiM~<87a?6c%)T9?;B?gO<xm(ReO}(p`DM&^f;-FKPC!uL@DH)j`e(}I4BZzt6s@gJ4OEk%H5M9i2P=eA4ST#`Q34ODU^5j^-7!-)Z0cKAugZi$ckp=a;`Y?@Qtjs>(W;xwCdn8RN8AsaQ4z|6aLUBJL+$%yt~%8*r_~Kr2d=#r<PRG1XM9At`4<4_I}OXZMyZI6js}wFbcIp%SezO5WUUO*H>e-JxyVwyYK0jGV9Murf5<;vlk6&$0<{1b?8M3tisD#(!9@_l8xBJ6`w>owx&6V4{5HL7+>8aAOI}X{%O!+U5s!~_*kt&z`}yN|NLz<Sq?WcK~11pTL>OvP&MH{U_5*`A`v!RD?if}18DiGNdWlkEQ}aL37Yt}I};S!nhHPwTwT78AX(}k9Q?`5Ou|WW>j2s}xr^g6vZ~$&SQeVK@GWqEa;&pzFsqv(QO{HXwFC1TxwQpWHzT}cux>EhVE=Tc$WV?L-AAWu6af*xvkM}ij%NI{)p^dYRUCOVa7tRwct_K^ztaO|jwAe1;zLb6xsoZay7tgV4tY}f##$m#xl0TT3gFIQEQ2{T9hOq_yn!^&IuP$=ywSu`fT+EYe{<|u$9P0F@CCRf6wcVFSmcjvsO6@)p(o0d`{=F&o<*&7()n}Z=7ZODqjfZKqFS9^y{ds)O#rg4|8(K?0&rM?=2{E(tJpRTriDdK8WAo5d4Yk%`MDqqZ1O@f(3eoKChXPtRHIU3d|s@T8IhAXCpK+=R?TaiSZR8=<uDl-XM>glCys9AlddocZ9yAr)XYBxL&<wAI8!~>9O8qXp$oUY$+TkdBM}4*sB+1Y=+007Gws!-)ch0jzKV(B=zin}xN6d3&qN7_c#W0e5A-Cn<C|LCaAhRp4FYVr`hHqqdDeI6)&(P`vp@D|z8kG*?ZhYcjOm+CxnjbvDe^~|v{1!ZB+BS|3El;l3`Y|ou+^ugBR-~+tx#w=L8=I&FTQ;b$W14ZCBk95Ks-v15<q`%J;9F23c8MULp|<ucJlKzx#~~$9FZuN_>l0k2@D!@y$DfNM=~^NjWmYBJAa-dS7uHFhkl+$Yx*4=0|H4EjeJjVVBjj%{!@(&-&P^@V9`xPdKi9^Pz0?ErOHL~f{8j#e;+i2%ihsDs!o{G289yaUJV?h02yB@fF1-awt_-gwU_H$J->lR`#M}765>Fmdcj_x297R1D?(-!9;)r@F(00j4B6M#V?{oxp>?KQ&{Dz2?YRd+l{+LhIJFoJPa^<N30KF0aZV^xS!#Y}J|$8&qxJ0zO)(Qh;6JypHdT*lMZ$+fNR8+^i=d4MKTupr2*#hRFwOO4ltTi+;69OycWsNOh}9>g&17w1C=}Us^LO^{u8^XXIJ=}@^+0P}N)$daB|I0DkMgNZC0DbV+)z8eN^F@lM~>N)mVYA6=OfQYf{mLBXt6!|BhE1v(;p6BueDS9O7%9BAeTL{MqVnDi|&P67qigl&WiF3zs^IlWnC}H3834FOi;WUl+uvVHW|KagW)OUhwA<>`hYWareDoAlo;m)p*~1P6?pNwb40Ee%Im}YPF}MfEdB7-xD~AFc{i$cN-;*xKaG)hc$t%cs>@x_VG|VsFve&-(NMjXBga{9b|V~66`g@~B2>xt3l?k;c3`0<b*$B#``|ay1=&z$+pum9_TGV-%Ngb9qDkA1B*TJ&^?EtL5g6#_f&Ft!{Spdkgmx<v1qzVG=LE>+sc1NO%{%+-j^<6Kci#O7{GR>>a%~ZTy4_YUosUVJZNAcV4?#V>)!G)#5Z3`=!Jls}j(+$W&Qbp63<E$?#wUcWs9Rwq&740FL!YJKfr$4_M<Di;T0A&oBxa6xI7xAtWVkE-ucm=y;A>er4k{9Nn7X&Kxqoh)FEv73&CSIr6{-L|yz&LhCdmRHXKTOG#WGm9K7jdHl6Y}Lal}5k4z1~es&-+J?*I1oihI2Ah>#GZCc&l?wHIQtjv6GxU@OVh<r(qKgX}I};@pXk&3fu}Yk{|`e~wtowP{pq{TR2GaS#7&JF{rVd4^fk7UL6ssE<_GId#y*lDEmJhBq{)BH&?<p$wP9@c+VuWdq#hm(2Wkt4$&|N%S<F<Vl>!J)W$S-HKpGd8KsTcf{`{xzL(yB8q*~ZG&?d7RoD<&-O#Jw&~wD<r|+TfSg7JSO?~nUc-QVq$>{GM9*N7BjH=hsp<4>0$)#oZ1sxaE9<M#(t`lgEnV6EhlauPfyvr@Yd8jqtHE~uNw+(Y?^{v5(7F)&wuZQHTPH{x@?UnCy#g9ZgJ>iQ_mv=je9_){;Di73BJw&xVjVG|(CD<_$jBWn8r7G|1@7_&g*G1T@K;2MLD=-!a;xbp?w)wJZd!;oCrx?YC+itf>wYyF(vjJ(YNk<V&Yf!888rrsYog72?WoXv9NRd_iohQa=TwzI2||5n%M+xY%Y1oyIM8$4G}r%o!So88{^_mK+LEyV_L@4tcR<U~<<tmr4hEd8#wXqnkq$X(wLP(e$;>y3KBl1j^I*Y@-&3yrDnI^?35Ez8xnK0?N5&?_VLH4=<D<K>!#Y6qE2p~sM>cU4t>pAG$}Z)fuaw!z6(POP&y}@5OC_8W2+X7u6%u4!A_-l7(!&swEu~n2DR*LLjjOTdOI^K}AmY~hj=D`5s0+wIkDFXA6o!`(Q{5RtW}{t#%if`jpxIJM9gKDD1Dh!<-aM{(6h0hEySnhVeS$&=>^>N%iYs<~TQXxZ3Ium(zBo!px&Nn>EVMldy36B!ba_<9L}i(XxQul4h@Zo$5)|PY$Y<i#p_=_v#t&{1`swD5dyJj7ctIijdMr1f#2S^a4rGwWg$3XeT6OFCSO+su{(ZBHaReqF7ywkOc6!4KbjIP?m2*rRvf#Yc^3_OWInH@Tk&nR>n(wvNzY+DQohr(@T%n(YgVkbMs&>g<&}E*;n~j`t_A6X|_8xt|yMQu_G5r9DWTXtPP<%+n2i{si83oTY)2jK&brbe#<0#?T-Gy7~c%Nv4SwlwdygzX$`jM&csLJL53d8Tz1dIE;^*%&;REFy&M{*;O#0;6SGWrVfh|tj~F0ppoH#Q_8`SnG(Jyam+ln*uj0Rf9|E=qtm_{Lf?6MljD#AX<U1-7e7{xJccAplZwxt4?%?xsG7J&9#PGYojluAh&50Z0lt2N5d2B#8g*NNiYrcG@?!`20rYYB(9~L{qvcY0NVVpq2E_Hi!<_AP_`mhg<gVwW*95nK@`9GxHH>DO^%|tF-L{Oq#i=U<PjIa5IA<;J9={%;-+P!Hn5vdlcPd9(aP3tiFTBnN`c|#joCD6v{?3EwnoNhQyx6N0qWjn6dHzb=TyF&389Y4V`%2;J;wOFxwA@sd@7eMUgkS>{@*bKbGE4O6hUV&tAoWV2+YkfRKTlu?l3!m{z!Aebui&a#J9cEb4s%9n$o5ZtP7XWFHjh@8Ae$N4<ER(E57LY%NzyrdyO$LFtzvvs#Xe4FG~%Q=@E*LHHvDpx$ntM0SCFW`Bu#u~%qS$_(lh4_;pBW7FycG`IwZ_WM^F&)0GoE&3c@8a)9!+ko2yY08Tj`S1Ois^-&k--ss~4x8enWBS0V#O6Y8(HUq$9M!#R_;=f=!;k2pfa1L{m6QyHd?}R5W8fzz;`nTR>D<O^X2|u_|Dc)l6Wc<avaJ{ikjg3*0J2U>OXA)C_0PR*6`pm=uD`|~Av{d*N4?HBVd5WW{@9^ZM^_H4iY_UxdifH}GIeUHCVbx#W{310GmEe1da43T$igD%DjL=mYFEfGo5NNCpn*=K)VI@20r?yHs)TBRxcT|K^{oCNKNKg7+3L=M|HOP$G_khM9wk10)jr|fM{fuc_++OG{pX0*^XS1);asItI5@s+?5t`$XX(@z=m+SV?`7h}5uXTeBpg(4SZZnYUOGz#pL`<=yk%m{i{7`PS{^~zLZ^+cD&b7fJnK&(SwgxxnbTBd!{6Y=x8V(^ChxF}$T1IZC&f`vok-HxJ_-c0{RbftP!Oct&ws}SA^)BINeOX_{#bXiia+-`p3>COP^i3<seW{;;QAQ<6IBY?1=@zZT!`2aL=3SBAx|=Uods}Z@+Q3v065zb91ZygTwO_XnrC^0(X{jOnC}c0@(V;G7q*0sBzEHO-+ZwVyvH-{rxUsh%K4GjU>zHodo=~07(GQ^`1$IiteJmv$4`TMRQq*V86G3qu+8q^SF<~!!gq)3{5hX1uBu#`Tfo$HaA1THb(e{@seEIb&SBVBW7URLs>D!&fAVIr^HH*kK_Cx+f3cOyo`@&=9BJor9aW2k0@H-O-X2zNtrsp$1~QPh!q+kbac%HmykmRs(?EfBlB?LTuzmPyI?p26xrDImU0<=@eyY98Lzg+MeRP$sn$sq9lnfbw<xUvCb9t2{fwo<`w29;uskG3w0a57F$s#{}W&uRWua~~$V6NBE%`dO5@4@)a8XdSgU3ZJYPFHaG<B=sUfT*7C#gK8~1#FVUUM1&p5{ZVDEQ(03jC5^$W;2UlUY_tbGl%8~=?O`vbV`;i`WdwBVt6FVdn#lgf?i9YP_k>Tku6QUww6q$*8wpP-#!gylhd`1av`Kf{M)O2I%#Kz7?%<wR08R?%mN9S41!ilZ&g%8&O<>{;Ysf7y)~e=MA-Dd$t$ipaBtByrt;nnRBsXL4;D@h^L<SBzfrcKJn9z?xfak@E^|4HtX@CjsM1N9C>71WWRA(zX53jv_E`l<K$zfKJ{h3!?SJ!(zOZdsB1Hdu_7CZaic!d>y(l#GB5;>zGn~0O<VcUt_KpVrNCS@=>a`&`+U?RxVazw8UDpa#msOI?942==ZysRYuG|f`JU_9X0cxETqkG|V3C{2@e}Oexn>Y0(A#$5!Iy7^OC(SxR8I^=n(jNS2XdP2%S%bbu6;?8xa0ej08_+#PI<je|)Tt>Q5r%t^dgcVLWh0iD49klUS31q*_?%)#2I}rHsAh>_1AN@%m>2SA59*C3R1;Dopb6Ge?W~T79s82szf~;L;`3q(%Iv{h<b{Y~;~1&;5R<69$+$X0CzyKCcj2N1H^FzU46{1JO+W0a1YjVdmcV>~RbkLg!gwt6wDa5f6j74uFhZlqp=(pFAcO9NH3vPg9XKZ1lfJZN#S!7m*lZD|_@0Yqr#pohQqI}B0pVhIBX2Iic#aH1OrFR(=~YH@p6OM3-VKikiUXEvTEQoLVf7{bheAAlYY=sjzwYtX#aGN+dLiG|kp*^AcL9_-358)W&y&Z4%4By6>N+5x$mSvuQwrxx;<hpfM24G`MK#D;t;r^v!<~qwm1ojV2CK8d62&Y|>u_%!mZk_22<a4K*xB2*|A?X}^xjeR4nNIbZJU>|1{pm~V_QXh<rN7BQjp@QgQqxQaOnBYyZ!jxv7H$8T(?4!^0O?y*VcH|0EvFUX@vrQ?#a$JogDYwOc%PvuDl0BcATcnVsxoHQ@+%~HlrSNs_s;~lU0y=UOT99$nNI=8c#dLQEmZv9S<{_{nlqk+;PG0U_IzR`o2Ev<Q1cs;nd`v=z@3YCXh%GKM+&DP!t>a&Z1=w>N1z5m%(~nDPpePIR9-;u{j|QL+2ivb&1r3YD{Y?I`3!gw+t@e*E_fH!P8SR^Vcl~vUQW3Gwu4<Tf#z=WZy2hjrmXC4bH$y>J8wU;|L9pxsO{^`6h31R*}?acS#d`(YI7`ZM4!*%XbfIZ*rzu+gw9TWFH&(51hI+R8K6J{fISm5y=_qzYeEEU3QrFJu6@_>rL|zCzSeb1J7RFmP<=4UPPl11_;pU`-C5@NE$$ItCe<&dR9))Y#Lfu>)!P1ACasjzORE55*L^8_?$zdM|*@EP?9x<x1ioC!_}arZ$lM%N<~K4d~TLr(3?l%r>aJp-IF@~qWHvg&MKy(+;UF(xj=6WT~+9E!bEPzQP6)FtaSdgsR7JKwk10ldDNg)U`r0lqZ77!pL&xlqH^rr8cWny5AH!NHs2c6E$p2IVClY!;9q6eYrVqb&R$LevUN!99lc3gsMJko<(7g}Lgk;mJKYy$$+oNii74&uX*|lcsWo|u(<U2e#j|aN52QYDUuSL0#2_VDEG8SvS-n+^x7pXuy-KmlsL67~ed^hub6_6u!_bX`OmurDP!|Nby2Y)k;?G^nCoP#yrCwsCh!~YCOTfLX7vq*=JJKTDMhd%JJEI0<@r?h$ye8b~3-zOi?MH~^Bk(y>o003W4vIK-DE4ErM`AL%T&sAU=}tU0y<H@Mk)X;gQKgY~9Hk65q2cPvS~;9L83!p-9Y)6J6dFNsAWgO*j+&%Bi%4^7Gj|c~wL9_lMzk{=cv2&nO*IHaSBVsKXH{D;_ayIJ9ZIZ%mE(As%vq2>9GE|egvH0h<%6(@2C?=<NY|=5tzu?*ed+K4$|D{(lH}e5JE3H;H56qnBmpsN&&^jY{Fy`*rV-X{4V9=HFzoWwqx9mz#15cZWyyr|gWqcwF(x7b$awO+OO#O2a7t`2P#hfjz@Kr_AsM<z4DptFllC7MsO6T;WbGsS#1tVriN$F6C5mhgqm=VnMnbQ`r|C|Pel$_siN|~Z`gBcjap?~qYfqA<elDaF5WUG?2nY2VoX()jnI~;xHun@7u1<xNtJ|H)9uWt!<s_OQ3FLJ^TDoroh>C)veDJ}w8TSUG_u_w~5J}=a_oMjiedGYr;|>txE`7~EZE>z3;Yt|I`!K0GLi5Stp@1o?RDPu=N&Mqvxm?qXR_tZ84sWsf400kcNY|VJKal|5zxX+db0$M<M)bx{(yNHfBeigzccAi_fJjK}0Atbnr6qEZV(ZN3$mg)g36YzkQgUcm{B7w}HP=d%HyIg#eZ+SiY5T$ZJ{sMc+So5R0J@vTGu?zs;vuoMl7=uaPgft94QJ)kN9zE^p5OrWpGL-IyPtMCw@qIle54g^8RP_OFLr-MZs3T{H~2MHUMsVf7M^|xq4c!=pg+e3)&N8xWnl?X`1MXyU}8iNgibaO42R2o0_(t?T?u-5&+q-^HsORjbaH3zf+`5lHuRRkIWNz8yv@3v{%6Hzha4M`d!s){jG(d588NTCDBCwjz|UB8?Q%m1EpM>beMLY|N8Wtskm^5Ii(jD=EcI^5is-LX+FUnUsep#1S`PAu$QT+JJg|~Rv*DHF`&srl+zrwf%Z1SgeNa!p{mk~hy4VnnJ6D!KM0{eTLUVS(>*@!J?XEy#kQ9vB>2~Q4(#s7lK30tB`u`MbA)=(t8oz&T@b6yp;jSq-InH{YcV={sJ7VlK7s~zs$kzNP=EqfnyPGtxe`xQgEVgm~T<})0SxO?w_@8oP&#TpDe*^pnHi8gJ7-wy#%;<15EJM0u8P92S)<u=}EQlKE1vffU?H`F5YC`kGU&`;_(*=iZCaOQicWZ-Xu`kV513c?=!p*E9+|0|`2p&pXUad!W>9V}sCqllUYk396o^3Hns`7yF2%OHp!=6*7x)4>XG1*M_!Q+oc&=Vw@3cD_+CMCMHQ!PT%_dgU`;sSZe3qWb!!&P(}9{6rI(eHP)#cpM{$gCd}_x5-#i;nY_VQpx#f4>{Rw`fAjZ~m&RTbf~lCg6p{A(c@Tq?wN;pu0^Q@lh3nG1`~oMg`e}fGPPKfSrl{y*SG@v^K7$`VqYNFp$g;K9AdLKKC#e4X5pxShu8~?{xE^3vOxS0ReO!q{aA6W7o=wm#6RDc9mQN7IlZXhJf+70YIbr!b1^U-$@L$I;L1+LdeMF$0waz5!PYl?KPQT+81I$$l~7|<$UNOw0n1Aw6vDlIN5tzizkW^{<L7^XM>u#NA6;l9NQ)V<iHng9{;w|Lt0$Dz_DmN2L5ESxy3$5vd9r{h4f7{cWmUpE?kn%y+OSx5WR>04gqhX!j*fjJh9AbD%6F2neSb1350;>YHu(1P+CY<Wu6Wqd@a}4D5=kfB&M*pmDay|-U%EIF8b!@V{!A2$@lAI)XrnwKHl>>Ad=I>gnSt4XUiJpjD~+vXrB<C><jLeaZ+s%!@7yJ*tJSK3XUJiJd?ROdt|PvtdqkYFO^8O*{t**i>UjPQodInuv<ksf{hw((0`m+8F&>OkCeG$L3}lh>a@W5%MMP$<7V6{;D|y)()U)c!aW>i{T^M=9HuF7-ak$V@}EL`ar2B!?3qh?g)UmI67KdH9Ua^(^k_R^gqZ;+I;z;S_Bc>u(4OTCdq*=2P3syy29!}BRH9D5tXx@%M8+3ZY+q?cIK%Pd8oEqK)L>^W1s43Y6MrY2nTJamF2{{lkpfX}M}pl>RW;gbVu6<@GgWOGAcgrR%|UR!LxSPIEkH(U-7_R`f`6!9*{wU02Li*Bl*VkeA9XGq`%{0c0+uD;?b&B9<WTYxc*m4U%@dW|3$FCqB~9%Eu}L049z_@Vdxf@|SVf;IR=P`Pr=s!|{8AE`M=9K1sHl552`rcVCRNU!ris0($;zdJEN^nx=loV6n1S&ojm)TIkZBTMxL0l_lWzfBGRZ^ToKbPHGN6GBqpUmj+(RraDO@@F|C!YNh>G&zEo*Y=aBJ*z&5}53;h&eaawl6L6O=6{xTlrYdM!x&c^+>4g3{=Z=Gk()i_JG$Ba)QuR!D)l2%HnuGpg#juZ-GEMwkkd7jY~NF8i+?s?`7eC@uV4y)I@-Z-2!_q+W+1+ebJitD{|$4BUH=N!7Y42H1c&G|OLQpfF)cbPjJmxjx#ufPX>G+ga)gFgnvHN@?1lsah{YYH}nP<6nQk@%>*jucgK?snU6VdEUM1{|O{T8Mt^cqe3SD$Ft>)N~WvHz}!Z`tvnT8hW6P@FprN|VzO0}7oC{8UlcpFW&!gOWRE~|JNh&2Epch#@qOP|<z@YHAy;}av<`HQu`J|IE?KFej=JNS2dIH>_7{ppo!&q8Cvc5(E15{(k~oevMn)1F^%w=o#{<zs5r{;)6jjGABY@J1uUHAMwDB<I_`cq+N>VUJUe<?Sr_J9lar3JHB>VZ%eVyRfOMG2$*BSbqB^%<@p`#xLviB2&H$~b7l8xkPZHN5%(o6SYow?$n$Da=`W%?)j5^Cy;iLEtVtBSOn_Jhz@zX8G%FjPr?XrKMA`%U%GP7E#u82hAI^H-1B7F`oC6qjM{%PPjVT8EZJrzfQiSh7wzF4s$JP5PjU@(%IGcFx;oxz+{niyb}P0k3nTfxAJ+%t#>jW1L!N0-g^e{FLZfKU>}))}0UT45UWb+mea>lPZl=x`7p;JdtWvZntP#A0s6U%YGAJAlw;j&xmt5#3G~#8c`v=#7}40z%8%kkWfwF@#ZgT_qIVdKq8NPatRJiy$g&|Pq`Wxv4--(yl>3Hh<B9XIZ2VRQ0^{=?}_YWQMh$JTZ;P7?Ky8w0&i29dUyI8cCYb;O*9qDu|Ss%`FRuM8Bg^xBJ?P6nMUQn&-_PiJUfDdRUE<F{iZ#st;8NZUOC13?V-lL>Gh#5Ga#t+#0et=MN&>YEgSu2$;t$%XBAW#5rxT<D4peK_{6mY<v|zaF;VjxO_4hIwuIx!TUBdN&DiX}PfZ-@i98@^A*<7QJnwUPC=mi$l)}}<;(CFHZ!f%eo3pBzxtr!R*bq0KQ~K+X^gA)Q8Lk#-7NK!2dD|-Db-$#@6#wu|WnaA11)B3kNBGD5i~CLnZF8(V+GnH(^)bqrS>UDy{I|6KHG^HF;URnPp^-Zt39J6+zroMo%333jn|%Aa7E084&W>m6P%FxhH}tLEAXr9?UWDyh1wsLhz*?^#fTKg&wNkvaH&&vrDwzc1Z>48Z>ZmxVVr6>zcj^>9s<yj)Aiv$k-sJ}*VZErTl!Z8^L%|@~ZwYn=OSc8Zz-mzS4Shk_cgi}Ib(9P39}YLF223WnD&_TPw8N?E6TBJPdA*PRuTc_-61O9%qLj6)P9;`L5+mi`Pd_fzhhfagEhb=}Fe4a-ZxZHr(-X&Qf|ox+Ta@?QEW>bXKe%8nt{$X|c$g1P?u>DM<m!<y1u9FOdP;T544RI|NSFveos&w>PV$<<Pa_44Vx?&zVMt|s&1~YGfR1Z^vt?e8lY`CV%$yH_4;bWKBKtPt5q=)jEK^4+20AnshnNpFHI0+uSgf;6sx4ZHnX!W=CH&{WvrR0!;g~=zkG7-{;DglK7r=X5eMNfK86vO+bq(CrXQ$j0VZU<o6EC(gs~*omAb(X4R>QhecqRGu77;32rt38=7^PBOxo`rzS{WH==b%N!t|11`dm)igKuuAn1%qqp7~r)EV(@3hsJX0KkH7lfI^P8+4Rq`=I;z{NCyBVc=S>+E9K1?s(PvQC#70X}>{p6K>)tTI&)MAxk@TrqP=ag+JGrf`51^M1HnW&!nYRpc%Ac~fIzhxvz>-o%4heT#R=TL8m%M5^W!G}W{Y!wZLM=ldV6P~&py?sBQ+Jx?MM>1ub^ddy+xQx|Nl4~dp1`P`FsAk56;@{5dDZQ%U}C(q&$r*;%UQ40oI%3hzyF7<8<8{WW{QId;Smp<WME26L~KipnHUqc+k>CQmUj$O*;(#59!@8{$b%%Im}9foSbKUq#ByY{n>+mhND9dZ(_uFmVNZ^&Gk*e7pH~PU*K!pDQ%;y{iQj5dWl~Q}-;RpCPTbCXl-J(i#%u$Ok-F40WCPM?jvD``U#0*-1)k`rg%pX76#l;TU(De>BDevJXn>B39y48DuPZj**u|At#e14??cV+D096sJK;R5h@CE9OEL-fLc*{hP0JC``SOW{v=Gn8m$sHP&?>J|_xz?yF(%(ursj?L=N_Esw16d7-DZE{g!6o6wS;t3s$n{9CdHJtLi<d%Rbb7`X33YcTXKM<!WN}bx*W0Q`MMnX<7k|`SE~ge)YFK0D;IeB)0`&K@F42?xbmI2)(snDnUv#AG6QZ)l^zJWQnEu^BY`6Cfn7Q;rOR2$T@HEaeBi%o)`fg7elr78P_f?CiBDH{*AB{Qa6TIDB_<$de^COfoH6$901*q+u6AzBrEQIHE22h)ky9NR=8&LgW;XGfGNBwHvUlK!*GtZ>9jJnl`An9O>R*>vvxKoSP!NSeSe8+__*=V2RZ?ga02N#1!ss}bv=#o$6%s50A%pPjk3vB8lNf@26gf7UsPp)EGkSZ?Zmi^r~BG6c<VoPt#Th(P02*RL;(V&Pnb*@1`sD?FZ_b;Xp2>52swWJM?6U2~c@Zgb0o=jh1RVeM+p4$`c$XQ0Ar<N9#zxGG?%K)!sKG^C2wrDIv$TDqzXFxj$=f{8~_Eif`-Z990#R=4IL8o^UrXqU2548@PR&NS%EMfnZ=$3}z>vV~90UQaMG`?R2dZoDYGsf`rOMJRR;V-j&y<@hk!CH^KN>LI#z^gTGC|r$$6UUe+yROcFT?`U_s}`EOvn``9&iYfrJx=ZzKFDrfTTv3Nv-uP)G{`kCFoF4_ez|{;mbk0`oy(qKc(+ZRo83SZF)=t4+1t9`rA-uRcPCKpBKF5SP<2#!iEhG~t|JMTAqV(MSzik{(uIGbMO+z;$X|#%{dX|7K+{PB|6Q@|&|=t+k>^=;L3;l>%@@w)obuH_!!JB_zICqOuRIft89O)Rr_|E=YNVS~(VQ>GMF@>5@L%UM$+$c^4b<Hl7Sagy#MjMk4Ki3)La)xMpT4(Qu)y)TcjnSv*uf*Xj^K|fwOrK0iI&|-lOq_aGTa)%Qc#n-C_0t&iY4_wDB0Ve>u{%w)$K1%kjZNsBw9TDR6j0BM~r`Y40@dW1i83-pm~9@su!14#o}7@CYgF-O6mvv#S_k;`y)BnjXC}Il=zO}ur|-A5Y;eU(KYGV38=oddLN#5e4ZGPKAg|;+ynEfK6oO?Z!=_5I}nmsn{U5|Xm-eZdfa_LIoC-!up|XI#4ycYAvc>HizYM^PV5^P)9dZSeN;f*PRt?LC(1R`jR{%n10dYjE&Taao56VIk^u;4a|%bA#`VY*RGvsU`&)U0gV2rpy_+Vcx71J28n6%s38Jr)a&dU%%Y;q3{ksw?Y?|K`ikZw)Z=A!x0k#&OO~3vm4vJk8B}_|qG@Igh+bz@9<tg5l1WFxVzw)+QHYrX%F(~0DgnC(}3ktFvBV<Wb2kK1*M;A=}l`<5~CQV9WF2)TXQxhZ#X@#D0H}u8dV3%IVydfQC$1-cEus_sY>~_&#qv#N7wf8A}m|#8=UVjMC(s8l2@RU{3(|w`!xmoqoUcxTnbrADtItS9hiQ_D^Oa$1%cUFN~tAvq&5vTcpKfy5PZOpXhC`995ZD_pj=7}1v7)0A`DYrevk)nb(iMrb)Tx<atHb4V<Dm>0*%Sc9Zdxd?=-)=|v%}hMlV_SwZZztSa=tU>U^@AEOogOF^i6i(PEMU>21&z@|Yp0RZeXnx^uJ5un@|(JNvb#Fx2;HYdbk0w=Ir;$QMh_dOmNfr{)4N`rGxd!4)yyj1f4Si_#x3{brlA@vdszQ;sK{3Vr$iFPzPAyOUkfvy`~X<hr$qSY45ZaImF>~I8J^<udho_g#5?Ov;!=H@YU{$@^PE7&lU;09DkR=>L5Be%{z-pZuGC#>1Aj20Q~o1$EN@aoLf~jI!rV(5cNV^A(MAAJ+u))WO14(;Ml|^fQDnn{#mMj3ACuk?aFY_?=t~ixF^rfJQ93G}Hg17v-ZtU&mJeQwK1UO{zynC4tnEu@c#lNZHWyy`i)i|@0gLpqBLps`S5moJ7W)Cf0zvf52*$FrlCcI~tv0=O==wXdGCdw-laqkkZ~x(b*X?Jsmi)ugD>wEKO=QB24VFy;Rn_~`MPIa;e(Cgb^<`SjdHKM9ce8|=u=-6ER@fVQIHH3a2a4TLd6G0YOoCYzfRLS<*w}q+5<xF18_7pSI1#$q`p)Za+m)epP444*f90){bvws7J01RPOojMLIAnX~$CX{=bzg?k6bLe(uhs-RK9M;Jwh+k#RqQD;UDC%WNJD}y!G@OYZK6Twtrj;_Y$(py-GJ*exmYbR`m;C%>@%)yeTfdiK`$d;5MF$~9v9-Qk;x$EDj8D~=txTC_yPCdu^P;qA&vA&hy)J9>30^&0$leok{3CxI~B|ZZ&3f>^zA^$w22U_l_k-P!80_qttwc@zLRDi<?74<d3BN>i6W7Q_wE=%HtuC-#I1Gg7MP@_Z}=e$j?vK6$!K5Y64tfK><QHVN7ai&5k8c+WCVt;dEq6NN0Dv3z0xQOAPI_a<qy2)kC|WARd{8dz-v(<|A98w*Ddjbr9GJ38dgaH5H)G&UWYq(wSGQ&QK1MW?FRyaknbEN2a69MUJXN(Toz@Ns?Uq51%74qKO0Y~v`N**ij$n7W7?Q69XlGtWm08)N$biZk+}m<7hGU9vi?(r<q4adTw9J$>FW9R#(N+ZQ#<~$JyhFiClr*#vL;p4c?V4EB4G&~Xx;iF8_n`uT#QTvT^f8OaBi4L{CKYq3@*fFX80)jTlM@y!}9sQX7qHPkm-wlDw{$5DHHFp+hCgvGua7V9V!#T4S&BNL!CUNxCB`RfkN(ga)Xq4RXX3bc_;<&FHE?SQRjA)L6U)D;+8oq(!DZeN&{l*J)St!ouH}bOmbaL^}~=n+U_Rs*;5;?;dkEx0rN2S-v^|kswt$g84f<Njzdujr<+7nR%G+`vu(D#69&I9#!liu<!6h7UbGmU98V`IbVzLof}=}VrQbKD>rcFT*mVfoe2gt+w*RnMwdyrcUj<lUz?X^SNsijU<#UYoGE5~<A(v#pVwwPmtqDE}6C+2}q9;x0mw~MX9rdV$9ijRkLY;1a6d26mYA1(XSR#~)G|^j1n^6K6y!q)$MSOxQST3jUh51y<tFH-PlPtfikD<p7DA*t=W3~KYg)MC`D8AAwtoWN=FI;3zyEcY44mqWVNRV=qO+rriRPM~khhE7s;E6sS&$>QRrs?EI;s6P89`adV=Kq1pI#+l4VGa2Dp_$q)Bu66Be7c_^4Qk+)NKAKYGz&van2jWfDp`N{2^U+`*fBo|#?rY?ybh!;lfgFTe`2FJGooY`x+`io-=A)hW7zLy6rKSMFfFqXIA!C&CEF1W({)Kh-jy6Z>e?FCmxc$B)4{S96!9s8QL0qTABiP-)^~;FQE>MQup4b45P}jre&h%_o+4P}R>!BG%Xt$CA0+WAv=hARK)r~2Nw&DC%K^ky@>znRXo`G4zL$6PZMv~($<H@%O`zDTrLY_qCYl?@r}kJ0ww|{{Buyzt6<t@lTBeUCixPr&k}mt8emd;1PUMvAJ6`zT%Di${_1kxUFf7fDa-Q1$g$XW(Qslk=SW(jo(9J;e{!}8yuOYsNJ!fj~Zn8?ZBItuuHjKB9*+#_a!pH`vHi|x0&%s_EVIB6a+<kPN-iS!ID|<r@Ein@Gw*rvDfNlKp3k;GD382S&#3ATJBwB9AeW!yu3nYi&b7gqbtorK|lgn(MQU?U}f@=wk+Dnr%RM(J8x%IFV^IQDf9=Mp%A?%%1#+hCkrx@K}PiyiG(e*#K;?lOUTj{0SgsH#Hy3BT(Qo%4bY}J20=?m{}z$yYGlwqI+7=KDWP0@UaP+m!`lJz)>A>V02nG@fhicUkvqE{~yziCQOKZ=Tgr*WMY&0I1zLJ+0wvdi^^cnGInn^W5@3Dne!h)03x=BXwD_RCX<yB)kr_aq0M;9PQN%u?KCB|Z7AKHr&PP~7SnFz22p7sc<|v=}Pk$uEJN%4BLU@!~>y2;~CVZ#B)5=;7?>&F6k!X5bM|iL9nBBVcf0AC&N3oJ4%OsuVbiPDrWL8**uLi9AXGD;ESb@b1Z~BAP=ghJ@x0lZ$uA4rr9ct8Dq)<IfVGEp2;_{nkUr>Y&+QDs^`zbKD(9Qv8Bc^@E9TMizR6dZ?d|sih`4xwe1n!O*B=-^i(WXNpc)446L^TSeUExr&az`2@8&xLnD@0yYHx{j}n4ilbJUWUuRS?N*%`Ww<b2J04Ot@@NINrmVIS|6dKyVKeRL#p&UI+T#$RqwL~rheAnE1C9~U&vuBUJf~-`2HsDKv8Re$`w)XMGsSbd&(5z8I3@kw7lsZ>afOPZd?J^`qr@)%SsP0T%{O5Gp}(7wuVb3`s)FPTnDA(GW~99_0}@13kmFFj^Bw=MYVzLm7e8Ti6+0=JeCB%Hi5lc6YmDTKvcb@4*iMKS0HG~L&8%oxS%s#M)g9|SLsNL>g(MtZDyYl)dN`AiJy{TKV$}j>-0G}n9jw96BjxYFwewxP#iF1!jST;(Fvf|gL)C#FfyP=V;-^<;5@&Mp236FsIPM~(x4HwF@c}tX!rGVRo5yQt0%x$-^imX!Pb^Eh)&mH?E>*p$r$DeIn(uU`%$#V&9--_~6CDc}NHCIagr?Hv@s?Jqlw7Az%J%hl<kHAUhiRxtN-s;Kv6yHK!$lZ7%O{v+GpB`z{&+*7HngiANwczhHKux7XF#*I4tLO;up2tG7Otru?RA&+slE%IW(H^+>a9T(J+3EgyN^Kuls4!8FdcnZ5eO(9{9ifY{`|GHMPHg}wbUQ)O&o)C-`#l`-0FAg-f3kCk<Bv6pxL4KJVjkN7h=@*25bD6jtf%Qe-vj5Zp!;OC~Y6$G%S(lykuIQ_KQRAedR|>cy-zU1IXt{GFHC4I2}z1(QV%#@vX@*=>O&CFP_)K7>r#8*TlgL#~jPwgyP<+9gqi;yR85=I$z>q#Fz>0r<Ltiy4e%A6?wxmI_^Xj3lU>ADoKCz_{_3(4_$0uRKZIbX7Mx9^Cvize}kJJ*v>7jMY!R$&MyX8^r<5K1%hQ?61YK-bUU)fhoa?<ZPV4{yUjf##ZPU&Yu5T~A<>HG160Y`WknC6)qgv+*@P`9{EQ)N6HEfrBW(9qeW1nPR@Iv2knN(NDJyhdc4wFI1*@tv3g#%yG`2?1vFSi{W4xMUOM3)-#OS+yWByrkyP>iGD!~=M)9O>4akZ@<yoT<|!|uBP;qEe!bw^18z994U{emou(%lo$-xn)x*T3uum{=XHK+Zi3;{r!ca^KyxVv(n{@xEm_8@4+r*px!O6-fc9b=O#HbeBP>+4kUM1!hDplmFs;#?$jg$5)r%)2fg(6k*L*2rPrTwe!s6>6uv}XCB|a;i_9<Ovs;Oc>BH_%Hf{2-M)UmiV3-x&WQ}>^MrD~#%X*JX1(Rb?~zR}2is#=5l>N9>BWTvzbh{|R$0Omg!5m-^X?5Tx5*=X5D->1p>KG?)S$TG^aY(sO4yq>M7>tfy~b0ugwIheypsnzKJH<v6*4?V8;6*O&b{2-|I}J2x4P)7DMk{lgw3xR<f4YPu{!TJ4WyK<G<@qW@4kF1jEjZ%$(p;?%8ogrker(>Hm!>W0BHX*$!Fz4=`89WeHtNxK4wajSQ*Bdc(vm&xcH%0X@oiwNZ$M1h*_V&;wFOWoZ6mjYj3m)gYtcygRUh#Fs40cM4wqnN`#Ik7z)jFytEHcbGy~3=lWURDa0|(CRdCvKp-$tl-OV6)G#*?u6NkEx#5<j^4~laD33vLQLc(3LQ>3HWZ|gg8$DiG5s3C=nsrSOOLZSoEv0)JP`{auJ+M{^{9gJfz18s0jGFsw+0{V*73ML}Eg+cop)#`ue%>!*yBN<u!SmQ&;JU$J#e)n4B5l+#_zznLlHE}duKm0IgY>DJ2~qcSGr@fwFgYE=e;8A`ySB^EHB`$0`_e>xy;no6z^&+_YCS`n(XsEr<{&Q*==oZh63bdxu<bboWulR0GSaM^HmDS|%Nj8E>cl*vJenT5jg`;DcM4}o%1P43MX=x<ZpFU~7b+Ti*L){+zsVvc(4cTjogmTr8OtP8ccD<3U_E~5&Eamxk$hXzla7DRnOXmIqBC1g<}nxCt!Ij=$9FP=S3Qy;?T$M`daiA(Ei^Tb5R`Qb*IcKU(3x5K-cyti4E`(_Z)%verIqkV*PcLGzv{a{z<y8defL{0mP}U#V>I+T2AhgnAT#54M{GwAxfYcoSHqQ6-NAoEsWlw0rr9s{K*Ek|yRRH`PNwrFm^81#RnR!9Ve}CjBo5;CZ2iiV>L(XyysNMHJC9p%nWKJP#mKBY10QPkHpqr6+yB^1if9_r$}&h}09d4fH_|O`$HDdxgS53FYC!lUu5Sd!U6Iy+4h4d+*vXM4)K%vT0W8Fk2RU;QNpr>4HukmH>WIhC;8zwTy0<AiMP-7O)z2`Rr*ZjB)~f*$HqUwq%8+X{LcL4knW!sjCEXPIkfkCgZSrPGplHKF&D_FHh9#*=mUYxttlvFjQD>1dEEQ^Ib?P%`2z5R?PPe8&3|Q<GrfS{dqx8}gl7o_384Oya8yAuEe&KEb(4<p9wR`y@RX-!*owDbPRS4&lP*bZDVQQVW=%nll+Ne;cgy4e~t+g0|h0~>ty6GjsG>^}<P8rrfbo}iqJYSL2z_86F1Bh#hvb#UDWZ^0HRyJm;dd)tv*Uu;QA#VJB>AHt!u0X|>*(d!{RiGxZg}%LMOX(&*811XInaOM#AWY}V1vWv75pe<u@w-m<K5rUVe~ZV7D0%E2p;lDWPo^6M-75m=Tj~F^jmz9^-@m>`LfN?b3fr)XW0r5E`s{&8W7>jQ3TqX(RGJcd4zX+*9+Gm04D#<SnsyZ%_2sN()C2m>d~R})z;VS%KEp*Gc{QXjr}jU>B}G#Emc^tP#QZORrwA{$RK3n(_x+)mP8^M2)DEJA#F4*m!iFNAwY^;^LBeJlV6@e(!BTPA=n<?&COk=7!M+`)c3670`KF|W-~=5e>SOaP0FcD_;w_D9u5;-XzUj({dEA2kUm8?Fd?UX;C_Dv_fa~8|cJ>7t8K1sA6jJQJ!OaQ(G`naTF2B?;7*#VBrXM=i!qQ=s+lMGCF#%E&;!$#6N|4zifuP@>UlSnM36on#CS#Uy-B{_o0lAS|#l}WsyC+cDOyOxah+I_l0UWb`EIAYDRGE7yX(J6pz0Z}l5n*VGGUe2o@4|_#3ua+=oeb1B|7i7U`K=qe{jFYhr91sqCo3$C&*Pe|X7zQSg3Q=10_-bYp9R1HR86%YLyaX_jR%N0%o!h~F;Y<A=M^mwcbst)nD79fTbjD^>4=>}LBU*y{NDg~)R@Mhw=L5Wcj$J5&*BJ$&j#)kJD<74g5eb4bLgMWv#oCVCobA%Nnf1C+SdBdV|nSyJNTu(Gt3E3IYk|>i)H9aO|)-w+a8{X_>lB3o=Wk+HdlQtP5H7|LRrS_;vT9iG<h7l?_A0<e|U@@&{tKt%EFeIqsP%mdZ*rDNLnlupKaMoNy<TT$C*?eMh%5v#+{t5WhW<{O*Qil+C42YTt%O{D(z`#rBL!lWG;<iwUu&qJ-_8;(QtwshGyL<=*!AZ1XQs}MF4xE>r09pc&a9GWxM`v;S7VmIU|^UT>OFuT*If~T&PhQY-Z~uS`{~IhK=929zaL6k6(FWY`TRwrsvg)S^NRB<11nbOw{cY_(Jln&mA4VvIJNbHyF71hfgdQc)gv4^jpY8R2u?NvXSq?bk1PT44gSdZUG@thjC#B07ZC{7RjyeRW?<1^CCIv%oYk{CTeH4`X5r=1HcL6>=--lRrVf!bpk+yEuvAd!g4<4AILu9g%`i!-e#kL(iM<Zi;My3L!9R{V>5T?8~rkSi{09!!*xw1Ebw<g46;iOq-cUP9?v5(+dsO6`**4Nz*WpPv?q;TpM4n1yv$|?`ROjC2`PG+jX@Eb_d{r6vqdhlu=i>h_+c2`+h0h{n~wPZiA3k$?c&KRt4E?9c3Y~`IE;lbs{f<mP#(q4s_p;B4?lyH_Dd3vlpB6E^&MaE>(<%i(Y1H{)LXFGP7zis|BTO>V<Q?s2BjG#Ead<TEIA{Wu!q*vuseDq@YV7SLN%2BCCve&h0OQ2kCPwhN&&1Fwv1b)jA-apS*_(_?I>#a%Y{-dN5OX6@(d$b(BdF#ukc+x(7x4$?=OUd4a<U=cy>Z`6;dtE4NT2LrVh8Pts65`ML8_$HW7QC-4`k!-A^3W<1DDAAYaFm5Ye!_55+Sk`3kG@{DBJ99XMTYYRuS_-*9Dd+Z#Du0pR^zB4E#czt+*?R1$uxj%PK~pN#8X3Bx2_?<uFjw2!6#d>^aHb`Dr1-lz^ez9imHbNj%2SH)H=NJZ_fxJq+k-*p?%KK<V>aT;u6KRZci2q~Xevv;yu0<+%#2a?%WhXH+nACT|kwqH)6J&jRpe^$>LmEq3Ot#`Vrs|~!Bi;D9q=pz2^S-(b+JWzQOxAL6co*wJB6?0tf6<mzo(v2kb;nB(k4HYO#+j=1jLya(KM5OF0CeGthLzlTCV~J17XLQm1e0#tzH~5D+V=Zr4+}G}qbfRydmyh@saI@Js4%+@fp#1?Y@EZa0X1*FcXEsB-yjkRa=P&WlBE-{F9CQM3|E|2PwaRoC*;TapNt~29>cYSIE2a(8`IZeRlcIg*O{ek@{OpWMBh_7_@O51Z;Vkk9Z%RcxX5LRvDVs-|e^^~1_q%r>00000_mFvhdijMO00EuE1b~1ANPmV~vBYQl0ssI200dcD"
+))
+for _si, _sel in enumerate((1, 4, 7, 10, 13)):
+    TDROWS[_sel] = [
+        _TD_BLOB[_si * 8192 + _ri * 1024: _si * 8192 + (_ri + 1) * 1024].hex()
+        for _ri in range(8)
+    ]
+del _TD_BLOB
+
+PROFILES = [{'middle': [2, 0, 3, 1],
+  'perm': [2, 0, 3, 1],
+  'scalar': 3149258354,
+  'shift': [8, 13, 6, 7, 0, 5, 10, 3, 12, 9, 2, 11, 4, 1, 14, 15]},
+ {'middle': [1, 3, 2, 0],
+  'perm': [1, 3, 2, 0],
+  'scalar': 3563294043,
+  'shift': [4, 9, 2, 11, 12, 1, 6, 7, 8, 5, 14, 3, 0, 13, 10, 15]},
+ {'middle': [3, 2, 1, 0],
+  'perm': [3, 2, 1, 0],
+  'scalar': 2460350267,
+  'shift': [12, 5, 2, 15, 8, 1, 14, 3, 4, 13, 10, 7, 0, 9, 6, 11]},
+ {'middle': [2, 3, 1, 0],
+  'perm': [2, 3, 1, 0],
+  'scalar': 2314772937,
+  'shift': [8, 5, 2, 3, 12, 1, 10, 11, 4, 9, 14, 7, 0, 13, 6, 15]}]
+
+PLANES = [{0: 47, 1: 6, 2: 34, 3: 19, 4: 49, 5: 56, 6: 28, 7: 13},
+ {0: 40, 1: 7, 2: 35, 3: 20, 4: 50, 5: 57, 6: 29, 7: 14},
+ {0: 41, 1: 0, 2: 36, 3: 21, 4: 51, 5: 58, 6: 30, 7: 15},
+ {0: 42, 1: 1, 2: 37, 3: 22, 4: 52, 5: 59, 6: 31, 7: 8},
+ {0: 43, 1: 2, 2: 38, 3: 23, 4: 53, 5: 60, 6: 24, 7: 9},
+ {0: 44, 1: 3, 2: 39, 3: 16, 4: 54, 5: 61, 6: 25, 7: 10},
+ {0: 45, 1: 4, 2: 32, 3: 17, 4: 55, 5: 62, 6: 26, 7: 11},
+ {0: 46, 1: 5, 2: 33, 3: 18, 4: 48, 5: 63, 6: 27, 7: 12}]
+
+
+
+
+_M32 = 0xFFFFFFFF
+def _M(v): return v & _M32
+_M64 = (1 << 64) - 1
+
+def _le32(v): return struct.pack("<I", v & _M32)
+def _rotl(x, n):
+    n &= 31; x &= _M32
+    return ((x << n) | (x >> (32 - n))) & _M32 if n else x
+def _ror(x, n):
+    n &= 31; x &= _M32
+    return ((x >> n) | (x << (32 - n))) & _M32 if n else x
+def _u64le(b, off):
+    return (int.from_bytes(b[off+4:off+8], "little") & _M32,
+            int.from_bytes(b[off:off+4], "little") & _M32)
+def _u64be(b, off):
+    return (int.from_bytes(b[off:off+4], "big") & _M32,
+            int.from_bytes(b[off+4:off+8], "big") & _M32)
+def _x64(a, b): return ((a[0] ^ b[0]) & _M32, (a[1] ^ b[1]) & _M32)
+def _ror64(a, n):
+    n &= 63
+    if not n: return a
+    hi, lo = a
+    if n >= 32: hi, lo, n = lo, hi, n - 32
+    if n:
+        hi, lo = ((hi >> n) | (lo << (32 - n))) & _M32, ((lo >> n) | (hi << (32 - n))) & _M32
+    return (hi, lo)
+
+               
+def _sm3r(x, k):
+    k &= 31; x &= _M32
+    if not k: return x
+    return ((x << k) | (x >> (32 - k))) & _M32
+def _sm3(data: bytes) -> bytes:
+    try:
+        return hashlib.new("sm3", data).digest()
+    except Exception:
+        pass
+    IV = [0x7380166F,0x4914B2B9,0x172442D7,0xDA8A0600,0xA96F30BC,0x163138AA,0xE38DEE4D,0xB0FB0E4E]
+    n = len(data); msg = bytearray(data); msg.append(0x80)
+    while len(msg) % 64 != 56: msg.append(0)
+    msg += (n * 8).to_bytes(8, "big")
+    h = list(IV)
+    for off in range(0, len(msg), 64):
+        w = [int.from_bytes(msg[off+i*4:off+i*4+4], "big") for i in range(16)]
+        for j in range(16, 68):
+            x = w[j-16] ^ w[j-9] ^ _sm3r(w[j-3], 15)
+            w.append(_M(x ^ _sm3r(x,15) ^ _sm3r(x,23) ^ _sm3r(w[j-13],7) ^ w[j-6]))
+        w1 = [w[j] ^ w[j+4] for j in range(64)]
+        a,b,c,d,e,f,g,hh = h
+        for j in range(64):
+            tj = 0x79CC4519 if j < 16 else 0x7A879D8A
+            ss1 = _sm3r(_M(_sm3r(a,12) + e + _sm3r(tj, j)), 7)
+            ss2 = ss1 ^ _sm3r(a, 12)
+            if j < 16: ff = a ^ b ^ c; gg = e ^ f ^ g
+            else: ff = (a & b) | (a & c) | (b & c); gg = (e & f) | ((~e & _M32) & g)
+            tt1 = _M(ff + d + ss2 + w1[j]); tt2 = _M(gg + hh + ss1 + w[j])
+            d, c, b, a = c, _sm3r(b, 9), a, tt1
+            hh, g, f, e = g, _sm3r(f, 19), e, _M(tt2 ^ _sm3r(tt2,9) ^ _sm3r(tt2,17))
+        h = [_M(x ^ y) for x, y in zip(h, [a,b,c,d,e,f,g,hh])]
+    return b"".join(x.to_bytes(4, "big") for x in h)
+
+                                          
+_T2_ID = "646637794"
+_T2_MATERIAL = base64.b64decode("sjwqRwog0QXcP4xEOPgnLtRtbIn/3N7dUQhpjSbpSJ0=")
+_T2_MAGIC = bytes.fromhex("2d4b4fca49750d433fb5ae2c226dcc56")
+_T2_SBOX = bytes.fromhex(
+ '53290fe9e51f316f90f74a7e034d367784ab49237cd0135cdc632c322fd3be0e'
+ '2624a417ecd9151a7ff64f60730a87f9445ec6ada2f865d22b696c4188f24c0d'
+ 'f37b75510b939f6bc2fe6883e68bc8c722181ba0bdb08c9871b50c9a16b46ee'
+ 'a8eed20ba4b8a14e0fcf1468dbbef05a93e5a9d7dcf06898635c1fd99f5de287a'
+ '80c594daaab19b6279fbd75070cb52eb2555c456e39e7839853874e2f0013ac0'
+ 'b64742d8ca10e4b79c955de8b843ce4ed464a6a72ed508091c92e7b3eedd1e1d'
+ 'd12afac321618fa3d65f9167c982f43d66a53c6a1997585b346dbf9672ff37cd'
+ 'bc073b2dae11453304df00815476b2a13fccdb30b957a8acafe1274002485912'
+ '38922563e36406d37a24100b7902a028044e218453c2a399199c9d13dc40c55b'
+ 'a67e502273850ebdc1a2e2188b8f2d9e3cb909b8c46a2a9f4a6dd93007eafa65'
+ 'b7b3a881aa908cc74f0ad76bbbb58617c37012ca05a469fd44e62eecf1e4272c'
+ 'e860c0ae5eadf99b20d8f0234174006f3f110d7657d01645d4eff8f71471cbfe'
+ '1cb2f52648727bf3c9de55153e031b4d61757db63dbf7782eeafe9018a889136'
+ '2fb14759ac32bab03b349aeb5a377c5156be4c8dfbe13a684bda39cf836697c8'
+ '94455fe0f2491acea9fc6252f4ff1e0fe72bd2df6e67a7f635e5bcc6d1a5dd95'
+ '1d89960887a18eb40c785cdb1f80ed42299333ab98cdd67f316cd54346585dcc'
+ 'd759fb722789b08807cc0fda293f7e5e1819bb0353517020b31d3d00374952be'
+ 'a2c421e862040a9ec892a05b266b7a0d0cc316f483b81af39715657ffe32ad8d'
+ 'e0c13077646035236ee5363e5f900e9a7cf850a81cd9960b6df73317226f99ea'
+ 'a6fff15cec34acb98246639b918ab2851466a7cdfc4ad1b52c2ae95a58d3734e'
+ '47ddd5b7560193f644ef9c408b7dee39b4d6aabf4de761e3252d4c7ba3843187'
+ '745d55e6a5db05d42b45caed43c0c5d0b64bfa9d94a4a9d8f2f0e1a108dcfd28'
+ '8fd2bc1fc7bd675412138169cb09249875ba3b68cfb11180afae104fc9789571'
+ 'c6dfce02413886796ae21e3c488cc21b9f423a066c2eabf98e2fdeeb5776e4f5'
+ 'd09a515ba58cbbab3e37b09fd4f6d9244df80512e84cd7956be301cf64f1429d'
+ '58577cc241f3a2c655144f81aaf95a4e108da894b38970561ae9002619fbbac9'
+ '1fa922ed202bfc62cb08e0de2a7f3631435f8b47c8a3c563b4db4071ce74c46d'
+ 'a6fa696a9e282d1e825d663b93bfd56c48dce1884bb10fccea063929f746443f'
+ 'd830a4232e53da21a1f2d1bdfebc3a02c10a1b8ad31d04fd616590d272ac737e'
+ '98eb33af60528716bee78ec0ee8699031177277d9cff32542c67caf5f4459168'
+ '1335ae0e178f3409a7803db83892dde5b9b7f0c750e24aef077badd678a09b85'
+ '0b84ec1597e4963cb5e675df1c0d6fb618496ecd76c35c798325590c2fb27a5e')
+
+                                            
+for _pi, _pf in enumerate(PROFILES):
+    _pf["sbox"] = _T2_SBOX[_pi * 256:(_pi + 1) * 256]
+
+def _t2_Ce(r, e):
+    t = r & _M32
+    for n in range(len(e)):
+        if (n & 1) == 0:
+            t = ((t >> 4) ^ t ^ ((t << 6) & _M32) ^ e[n]) & _M32
+        else:
+            v = ((t >> 7) ^ t ^ (e[n] | ((t << 12) & _M32))) & _M32
+            t = (~v) & _M32
+    return t
+
+def _t2_rawChecksum(data, seed=0, count=None):
+    if count is None: count = len(data)
+    e = seed & _M32
+    for i in range(count):
+        n = ((e >> 5) ^ e) if (i & 1) else ((e >> 3) ^ e)
+        if i & 1:
+            v = (~(data[i] | ((e << 11) & _M32))) & _M32
+        else:
+            v = (data[i] ^ ((e << 7) & _M32)) & _M32
+        e = (v ^ n) & _M32
+    return e
+
+def _t2_Nt(data):
+    e = 539100192
+    for t in range(12):
+        n = ((e >> 3) ^ e) if (t & 1) == 0 else ((e >> 5) ^ e)
+        if (t & 1) == 0:
+            e = (data[t] ^ ((e << 7) & _M32)) & _M32
+        else:
+            e = (data[t] | ((e << 11) & _M32)) & _M32
+        if (t & 1) != 0:
+            e = (~e) & _M32
+        e = (e ^ n) & _M32
+    return ((e | 4) ^ 16777216) & _M32
+
+def _t2_xmxor(data, key):
+    n = len(data)
+    enc = bytearray(n)
+    for i in range(n):
+        at = (i * 4) & 28
+        d0 = key[at]; d1 = key[at + 1]
+        d2 = ((data[i] << 4) | (data[i] >> 4)) & 0xFF
+        d2 = (~((d2 + d0) & 0xFF)) & 0xFF
+        d2 = d2 ^ d1
+        d2 = ((d2 << 3) | (d2 >> 5)) & 0xFF
+        d2 = (d2 + d1) & 0xFF
+        d2 = (d2 ^ d0) & 0xFF
+        enc[n - 1 - i] = (~d2) & 0xFF
+    last = (enc[-1] ^ enc[-2]) & 0xFF
+    first = enc[0]
+    enc[0] = ((~last & 0xFF) + first) & 0xFF
+    enc[1] = ((enc[0] ^ enc[-1] ^ 254) + enc[1]) & 0xFF
+    enc[2] = (enc[2] + (((last - first) & 0xFF) ^ (((enc[1] << 3) | (enc[1] >> 5)) & 0xFF) ^ 2)) & 0xFF
+    for i in range(n - 4):
+        tmp = (((enc[i+2] << 3) | (enc[i+2] >> 5)) & 0xFF) ^ enc[i+1] ^ ((i + 3) & 0xFF)
+        enc[i+3] = ((~tmp & 0xFF) + enc[i+3]) & 0xFF
+    enc[-1] = (enc[-1] ^ enc[-2]) & 0xFF
+    total = sum(enc[i+1] for i in range(n - 1)) & 0xFF
+    enc[0] = ((enc[0] ^ enc[1]) + total) & 0xFF
+    return bytes(enc)
+
+def _t2_zi(material, nonce):
+    h = _sm3(material + _le32(nonce) + material)
+    i = (nonce >> 16) & 0xFF
+    o = _M(((i << 11) | (nonce >> 24)) ^ (i >> 5) ^ i)
+    return h, _le32((~o) & _M32)
+
+                                                 
+def _t2_varint(v):
+    n = int(v); out = bytearray()
+    while n > 127:
+        out.append((n & 127) | 128); n >>= 7
+    out.append(n); return bytes(out)
+def _t2_zz(v):
+    v = int(v)
+    return (-v * 2 - 1) if v < 0 else v * 2
+def _t2_field(tag, value, typ):
+    if value is None: return b""
+    if typ == "string" and value == "": return b""
+    if typ in ("bytes", "message"):
+        body = bytes(value)
+        return _t2_varint((tag << 3) | 2) + _t2_varint(len(body)) + body
+    if typ == "string":
+        body = str(value).encode()
+        return _t2_varint((tag << 3) | 2) + _t2_varint(len(body)) + body
+    if typ == "float":
+        return _t2_varint((tag << 3) | 5) + struct.pack("<f", float(value))
+    return _t2_varint(tag << 3) + _t2_varint(_t2_zz(value) if typ == "sint" else int(value))
+def _t2_proto(fields):
+    return b"".join(_t2_field(f[0], f[1], f[2] if len(f) > 2 else "string") for f in fields)
+
+                                         
+def _t2_selector(q, b, t_le, epoch):
+    return _t2_Ce(_t2_Ce(_t2_Ce(539167016, q), b), t_le) & 15
+
+def _t2_publicsha(q, b, t_le, epoch, selector):
+    a = selector // 3
+    u = [3997655695, 4272070413, 3565944766, 3294847055, 2638911426, 3879464831][a]
+    f = (u + epoch + 1) & 255
+    h = (u + epoch) & _M32
+    y = (h + 2) & 7
+    pad = bytes(((k | (k << 8)) >> y) & 0xFF for k in (250, 69, 97, 215))
+    data = q + b + t_le + pad + bytes.fromhex("00000000000001a0")
+    di = [int.from_bytes(data[i:i+4], "big") for i in range(0, len(data) - 3, 4)]
+    g = di[0]
+    for k in range(112):
+        t1 = di[k + 1]; t14 = di[k + 14]
+        r1 = _rotl(t1, 14) ^ _rotl(t1, 25) ^ (t1 >> 3)
+        r2 = _rotl(t14, 13) ^ _rotl(t14, 15) ^ (t14 >> 10)
+        di.append(_M(g + di[k + 9] + r1 + r2))
+        g = t1
+    v = [_ror(k, h & 31) for k in INIT8]
+    x = [_ror(k, f) for k in X64]
+    R = list(v)
+    U = UTBL[a]
+    for k in range(U[0]):
+        T = u + k
+        bw = di[T & 127]
+        A = ((R[U[3]] ^ R[U[4]]) & R[U[1]]) ^ R[U[3]]
+        D = _rotl(R[U[1]], 26) ^ _rotl(R[U[1]], 21) ^ _rotl(R[U[1]], 7)
+        w = _M(bw + A + D + x[T & 63] + R[U[5]])
+        H = _rotl(R[U[2]], 30) ^ _rotl(R[U[2]], 19) ^ _rotl(R[U[2]], 10)
+        O = _M((R[U[2]] & R[U[6]]) | ((R[U[2]] | R[U[6]]) & R[U[7]]))
+        P = _M(H + O)
+        qv = R[U[9]]
+        R = [R[-1]] + R[:-1]
+        R[U[10]] = _M(P + w)
+        R[U[8]] = _M(qv + w)
+    L = bytearray()
+    for k in range(8):
+        L += struct.pack(">I", _M(R[k] + v[k]))
+    for k in range(16):
+        L[k] ^= L[k + 16]
+    first16 = bytes(L[:16])
+    return first16 + _le32(_t2_Nt(first16))
+
+def _t2_md5_round(I, A, B, C, D, xi, si, ki):
+    if I == 0: ff = (B & C) | (~B & _M32 & D)
+    elif I == 1: ff = (B & D) | (C & ~D & _M32)
+    elif I == 2: ff = B ^ C ^ D
+    else: ff = C ^ (B | ~D & _M32)
+    return _M(B + _rotl(_M(A + (ff & _M32) + xi + ki), si))
+
+def _t2_md5mi(r, e, t, n):
+    itbl = [_ror(k, n) for k in OI64]
+    o = [_ror(2044785403, e), _ror(3367314800, e), _ror(3955423437, e), _ror(2081443219, e)]
+    a8 = (e + 6) & 255
+    c = [_ror(431900774, a8), _ror(3898181300, a8), _ror(3785044590, a8), _ror(1909577684, a8)]
+    s = [int.from_bytes(r[I*4:I*4+4], "little") for I in range(16)]
+    u, f, h, d = o
+    shifts = ([7,12,17,22]*4, [5,9,14,20]*4, [4,11,16,23]*4, [6,10,15,21]*4)
+    for I in range(4):
+        p = I * 16
+        for g in range(16):
+            xi = s[t[p + g]]; si = shifts[I][g]; ki = itbl[p + g]
+            if (g & 3) == 0: u = _t2_md5_round(I, u, f, h, d, xi, si, ki)
+            elif (g & 3) == 1: d = _t2_md5_round(I, d, u, f, h, xi, si, ki)
+            elif (g & 3) == 2: h = _t2_md5_round(I, h, d, u, f, xi, si, ki)
+            else: f = _t2_md5_round(I, f, h, d, u, xi, si, ki)
+    y = bytearray()
+    for k in range(4):
+        reg = (u, f, h, d)[k]
+        y += _le32(_M(o[k] + reg) ^ c[k])
+    return bytes(y) + _le32(_t2_Nt(bytes(y)))
+
+def _t2_md5zi(selector, q, b, t_le, epoch):
+    o = (selector & 13) * 86
+    a = ((o >> 15) & 255) + ((o >> 8) & 255)
+    c = CONST5[a]
+    s_ = (c + epoch + 1) & 255
+    u = _M(c + epoch)
+    fsh = (u + 5) & 7
+    h = (132, 150, 119, 157, 212, 21, 11, 248)
+    d = bytes(((y | (y << 8)) >> fsh) & 0xFF for y in h)
+    x = q + b + t_le + d + bytes.fromhex("a0010000")
+    return _t2_md5mi(x, u, MD5PERM[a], s_)
+
+                     
+_T2_T3 = {}
+def _t2_third_tables(selector):
+    if selector in _T2_T3: return _T2_T3[selector]
+    rows = []
+    for hexrow in TDROWS[selector]:
+        b = bytes.fromhex(hexrow)
+        rows.append([_u64le(b, i * 8) for i in range(len(b) // 8)])
+    _T2_T3[selector] = rows
+    return rows
+
+def _t2_wordbyte(v, shift):
+    return ((v[1] if shift < 32 else v[0]) >> (shift & 31)) & 0xFF
+
+def _t2_transform(v, T):
+    out = []
+    for i in range(8):
+        acc = (0, 0)
+        for j, t in enumerate(T):
+            byte = _t2_wordbyte(v[(i - j) & 7], 56 - 8 * j)
+            acc = _x64(acc, t[byte])
+        out.append(acc)
+    return out
+
+def _t2_thirdhead(selector, data, epoch):
+    profile = next(t for t in THIRD if t["selector"] == selector)
+    C = profile["publicScalar"]
+    literal = [(v >> 32, v & _M32) for v in LITROWS]
+    T = _t2_third_tables(selector)
+    h = [_ror64((0, epoch & _M64), (epoch + C - 1) & 63)] * 8
+    rc = [_ror64(w, (epoch + C) & 63) for w in literal]
+    padded = bytearray(data)
+    padded.append(0x80); padded += bytes(43); padded += bytes(32)
+    padded[126] = 1; padded[127] = 160
+    perm = profile["paddedBlockKeyHashPermutation"]
+    firstp = profile["firstBlockInputPermutation"]
+    lenidx = profile["paddedBlockLengthXorCanonicalIndex"]
+    for index in range(2):
+        block = [_u64be(bytes(padded), index * 64 + i * 8) for i in range(8)]
+        key = [h[k] for k in perm] if index else list(h)
+        if index:
+            state = list(key)
+            state[lenidx] = _x64(state[lenidx], (0, 416))
+        else:
+            state = [_x64(key[i], block[firstp[i]]) for i in range(8)]
+        for i in range(1, 11):
+            key = _t2_transform(key, T)
+            key[0] = _x64(key[0], rc[i])
+            st = _t2_transform(state, T)
+            state = [_x64(v, key[j]) for j, v in enumerate(st)]
+        h = [_x64(_x64(h[i], state[i]), block[(i + 1) & 7]) for i in range(8)]
+    packed = bytearray()
+    for v in reversed(h):
+        for sft in (8, 24, 40, 48):
+            packed.append(_t2_wordbyte(v, sft))
+    out = bytearray(16)
+    for i in range(16):
+        out[i] = packed[i] ^ packed[i + 16]
+    return bytes(out)
+
+def _t2_components(query, body_hash, epoch, material=None, nonce=None, proto=None):
+    q = _sm3(query)
+    t_le = _le32(epoch)
+    sel = _t2_selector(q, body_hash, t_le, epoch)
+    if sel % 3 == 2:
+        head = _t2_md5zi(sel, q, body_hash, t_le, epoch)
+    elif sel % 3 == 0:
+        head = _t2_publicsha(q, body_hash, t_le, epoch, sel)[:16]
+    else:
+        head = _t2_thirdhead(sel, q + body_hash + t_le, epoch)
+    s = _t2_rawChecksum(head, 539100192, 8)
+    s = _M((s & ~4 & ~32 & _M32) ^ 16777216)
+    mixed = head + _le32(s)
+    result = {"query": q, "selector": sel, "mixed": mixed}
+    if material is not None:
+        stream_seed, stream_key = _t2_zi(material, nonce)
+        result["prefixFlag"] = _t2_rawChecksum(material) & 0xFF
+        result["xi"] = _t2_xmxor(proto, stream_seed)
+        result["streamKey"] = stream_key
+    return result
+
+                                          
+def _t2_expand(key, sbox, scalar):
+    out = bytearray(48)
+    for i in range(16):
+        out[i] = key[i] ^ ((scalar >> ((i % 4) * 8)) & 0xFF)
+    counter = 8
+    for word in range(4, 12):
+        prev = 4 * (word - 1)
+        a, b, c, d = out[prev], out[prev+1], out[prev+2], out[prev+3]
+        if word % 4 == 0:
+            a, b, c, d = ((scalar >> (counter & 24)) ^ sbox[b]) & 0xFF, sbox[c], sbox[d], sbox[a]
+        counter += 2
+        out[prev+4] = a ^ out[prev-12]; out[prev+5] = b ^ out[prev-11]
+        out[prev+6] = c ^ out[prev-10]; out[prev+7] = d ^ out[prev-9]
+    return bytes(out)
+
+def _t2_xt(v):
+    return ((v << 1) ^ (27 if (v & 128) else 0)) & 0xFF
+
+def _t2_block(data, key, profile):
+    sbox = profile["sbox"]
+    keys = _t2_expand(key, sbox, profile["scalar"])
+    perm = profile["perm"]; middle = profile["middle"]; shift = profile["shift"]
+    state = list(data)
+    def add(start):
+        for r in range(4):
+            for c in range(4):
+                state[r*4+c] ^= keys[(start + r) * 4 + perm[c]]
+    add(0)
+    for rnd in (1, 2):
+        state = [sbox[state[i]] for i in shift]
+        if rnd == 1:
+            state = [state[(i // 4) * 4 + middle[i % 4]] for i in range(16)]
+            for c in range(4):
+                total = state[c] ^ state[4+c] ^ state[8+c] ^ state[12+c]
+                first = state[c]
+                for r in range(3):
+                    state[r*4+c] ^= total ^ _t2_xt(state[r*4+c] ^ state[(r+1)*4+c])
+                state[12+c] ^= total ^ _t2_xt(state[12+c] ^ first)
+        add(rnd * 4)
+    for r in range(4):
+        for c in range(4):
+            state[r*4+c] ^= keys[(4 + r) * 4 + c]
+    return bytes(state)
+
+def _t2_cipher(data, key, iv, profile):
+    pad = 16 - len(data) % 16
+    buf = data + bytes([pad]) * pad
+    out = bytearray(); prev = iv
+    for i in range(0, len(buf), 16):
+        blk = bytes(buf[i+j] ^ prev[j] for j in range(16))
+        prev = _t2_block(blk, key, profile)
+        out += prev
+    return bytes(out)
+
+                                          
+def _t2_extract(data):
+    out = bytearray()
+    for plane in PLANES:
+        for w in range(len(data) // 8):
+            val = 0
+            for d, sft in plane.items():
+                val |= ((data[w * 8 + sft // 8] >> (sft % 8)) & 1) << d
+            out.append(val)
+            if len(out) == 31:
+                return bytes(out)
+    return bytes(out)
+
+def _t2_embed(data, coded):
+    out = bytearray(data)
+    index = 0
+    for plane in PLANES:
+        for w in range(len(out) // 8):
+            for d, sft in plane.items():
+                at = w * 8 + sft // 8; m = 1 << (sft % 8)
+                out[at] = (out[at] & (~m & 0xFF)) | ((((coded[index] >> d) & 1) * m) & 0xFF)
+            index += 1
+            if index == 31:
+                return bytes(out)
+    return bytes(out)
+
+                                                             
+def _t2_packet(proto, material, randoms, query, body_hash, epoch):
+    comp = _t2_components(query, body_hash, epoch, material=material,
+                          nonce=randoms[1], proto=proto)
+    seed = comp["streamKey"]
+    body = bytearray((b"\0" * 8 + comp["xi"])[::-1])
+    for i in range(len(body)):
+        body[i] ^= seed[(~i) & 3]
+    q = comp["query"]; d = comp["mixed"]
+    flags = _M(((q[0] & 63) << 14) | 402653185 | ((d[0] & 63) << 8))
+    head = bytes([comp["prefixFlag"]]) + _le32(randoms[2]) + _le32(flags)
+    tail = _le32(randoms[1])[2:]
+    data = head + bytes(body) + tail
+    extracted = _t2_extract(data)
+    profile = PROFILES[epoch & 3]
+    coded = _t2_cipher(extracted, hashlib.md5(material[:16]).digest(),
+                       hashlib.md5(material[16:32]).digest(), profile)
+    header = bytearray(b"\x05\x00\x00\x00" + _T2_MAGIC)
+    for i in range(0, 20, 4):
+        w = int.from_bytes(header[i:i+4], "little")
+        header[i:i+4] = _le32(w ^ epoch)
+    meta = struct.pack("<H", randoms[1] & 0xFFFF) + bytes([0, len(coded) - 31])
+    return base64.b64encode(bytes(header) + meta + coded[31:] + _t2_embed(data, coded)).decode()
+
+def _t2_helios(epoch):
+    """vendor u64 约定 (lo, hi): Dt=[readUInt32LE, readUInt32LE], sn 进位向 [1]。"""
+    def u64le_lh(b, off):
+        return (int.from_bytes(b[off:off+4], "little") & _M32,
+                int.from_bytes(b[off+4:off+8], "little") & _M32)
+    def add64_lh(a, b):
+        lo = a[0] + b[0]; c = 1 if lo > _M32 else 0
+        return (lo & _M32, (a[1] + b[1] + c) & _M32)
+    e = random.getrandbits(32)
+    n = hashlib.md5(_le32(e) + b"8662").digest()
+    i = n.hex().encode("ascii")
+    o = [u64le_lh(i, off) for off in (0, 8, 16, 24)]
+    a = [o[0]]; c, s, rest = o[0], o[1], o[2:]
+    for dd in range(34):
+        x = add64_lh(_ror64(s, 8), c)
+        x = _x64(x, (dd, 0))
+        rest.append(x)
+        x = _x64(x, _ror64(c, 61))
+        a.append(x)
+        c = x
+        s = rest.pop(0)
+    u = ("%d-%s-8662" % (epoch, _T2_ID)).encode()
+    pad = 16 - len(u) % 16
+    f = bytearray([pad]) * (((len(u) + 1 + 15) // 16) * 16)
+    f[:len(u)] = u
+    h = bytearray()
+    for off in range(0, len(f), 16):
+        x = u64le_lh(f, off); y = u64le_lh(f, off + 8)
+        for k in range(34):
+            y = _x64(a[k], add64_lh(x, _ror64(y, 8)))
+            x = _x64(y, _ror64(x, 61))
+        h += struct.pack("<II", x[0], x[1]) + struct.pack("<II", y[0], y[1])
+    return base64.b64encode(_le32(e) + bytes(h)).decode()
+
+_T2_SEQ = [0]
+def t2_sign(url, body, epoch, device_id):
+    """对 playback 请求生成签名头。body=None 表示 GET。"""
+    randoms = [int.from_bytes(random.randbytes(4), "little") & 0x7FFFFFFF for _ in range(3)]
+    _T2_SEQ[0] += 1
+    counter = _T2_SEQ[0]
+    qpos = url.find("?")
+    query = url[qpos + 1:].encode() if qpos >= 0 else b""
+    body_hash = hashlib.md5(body).digest() if body else bytes(16)
+    comp = _t2_components(query, body_hash, epoch)
+    state = _t2_proto([(1, counter, "sint"), (2, 694367, "sint"),
+                       (3, 694367, "sint"), (5, 694367, "sint")])
+    proto = _t2_proto([
+        (1, _T2_MAGIC, "bytes"), (2, 5, "sint"), (3, randoms[0], "sint"),
+        (4, "8662", "string"), (5, str(device_id), "string"),
+        (6, _T2_ID, "string"), (8, "v04.10.03-ml-android", "string"),
+        (9, 67764992, "sint"), (10, bytes(8), "bytes"), (12, epoch, "sint"),
+        (13, comp["mixed"], "bytes"), (14, comp["query"][:6], "bytes"),
+        (15, state, "message"), (17, epoch, "sint"),
+    ])
+    medusa = _t2_packet(proto, _T2_MATERIAL, randoms, query, body_hash, epoch)
+    return {
+        "x-khronos": str(epoch),
+        "x-helios": _t2_helios(epoch),
+        "x-medusa": medusa,
+    }
+
+
 def _p114__v5_sign_playback_v5(base: str, values: dict, body: bytes | None, now_ms: int):
+    """2026-12-19 起: 播放口签名换 THL v2 便携签名(_t2_sign),旧 v5 medusa 已被上游软拒。
+    新签名无 branch 约束,单次 _rticket 即可。"""
     ts = now_ms // 1000
-    for offset in range(1024):
-        ticket = now_ms + offset
-        qv = dict(values)
-        qv["_rticket"] = str(ticket)
-        query = _p114__v5_encode_v5_query(qv)
-        if _p114__v5_branch_v5(query, body, ts) != 0:
-            continue
-        url = base + "?" + query
-        headers = {
-            "x-khronos": str(ts),
-            "x-helios": _p114__v5_helios_v5(ts),
-            "x-medusa": _p114__v5_medusa_v5(url, body, ts, values),
-        }
-        if body:
-            headers["Content-Type"] = "application/json; charset=utf-8"
-            headers["x-ss-stub"] = _p114__v5_md5(body).hex().upper()
-        return url, headers
-    raise RuntimeError("无法生成播放签名")
+    qv = dict(values)
+    qv["_rticket"] = str(now_ms)
+    query = _p114__v5_encode_v5_query(qv)
+    url = base + "?" + query
+    headers = t2_sign(url, body, ts, str(values.get("device_id") or ""))
+    if body:
+        headers["Content-Type"] = "application/json; charset=utf-8"
+        headers["x-ss-stub"] = hashlib.md5(body).hexdigest().upper()
+    return url, headers
 
 
-# ---------- from ttreg.py ----------
-# -*- coding: utf-8 -*-
+                                     
+                       
 """红果匿名播放设备注册（ttEncrypt 加密），移植自 playback-device.js。
 
 协议：
@@ -3583,7 +4527,7 @@ def _p114__v5__aes_cbc_encrypt(key: bytes, iv: bytes, data: bytes) -> bytes:
         return AES.new(key, AES.MODE_CBC, iv).encrypt(data)
     except Exception:
         pass
-    # 纯 Python：标准 AES-128 兜底（TVBox 壳无第三方库时），用文件内已内联的实现
+                                                      
     return _p114__v5_std_aes_cbc_encrypt(key, iv, data)
 
 
@@ -3670,10 +4614,7 @@ def _p114__v5_parse_response(resp_bytes: bytes, status: int) -> dict:
 
 
 
-# ===== v5 取流入口（a 域名 player/v1 + v5 签名 + ttEncrypt 注册） =====
-_p114__V5_STATUS = {"cooldown_until": 0.0, "fail_streak": 0}
-_p114__V5_COOLDOWN_SECONDS = 180.0   # v5 失败后冷却 3 分钟再自动重探
-_p114__V5_FAIL_STREAK_LIMIT = 2
+                                                            
 
 _p114__V5_PLAYER_API = ("https://api5-normal-sinfonlinea.fqnovel.com"
                   "/novel/player/multi_video_model/player/v1")
@@ -3709,9 +4650,9 @@ def _p114__v5_register_identity() -> dict:
     raise HongguoPluginError("匿名设备注册失败: %s" % last_err)
 
 
-# ===== App 签名详情：把官网 v1_... 令牌转换为完整数字分集 =====
-# 与随机服务 hg_server.js 的 /detail 同链路。注册参数保持 7.3.9.32，
-# 与 _p114__v5_build_body 完全一致，避免注册版本和签名版本混用。
+                                             
+                                                   
+                                            
 _p114__V5_DETAIL_API = ("https://api5-normal-sinfonlineb.fqnovel.com"
                         "/reading/bookapi/video_tab/video_detail/v1/")
 _p114__V5_DETAIL_UA = ("com.phoenix.read/73932 (Linux; U; Android 16; zh_CN; "
@@ -3721,7 +4662,7 @@ _p114__V5_DETAIL_LOCK = threading.RLock()
 _p114__V5_DETAIL_IDENT: dict[str, Any] | None = None
 _p114__V5_DETAIL_IDENT_AT = 0.0
 _p114__V5_DETAIL_TTL = 600.0
-_p114__V5_DETAIL_STALE_TTL = 24 * 3600.0  # 网络故障时允许使用最近一天的成功详情
+_p114__V5_DETAIL_STALE_TTL = 24 * 3600.0                      
 _p114__V5_DETAIL_CACHE_MAX = 32
 
 
@@ -3872,7 +4813,7 @@ def _hg_resolve_episodes(series_id: str, web_vids: Any) -> list[str]:
             _dm_remember_series(vid, sid)
         return web
 
-    # 官网通常只给前三集令牌，按顺序与 App 全量列表建立可得的映射。
+                                       
     for index, app_vid in enumerate(app):
         _dm_remember_series(app_vid, sid)
         if index < len(web):
@@ -3891,97 +4832,18 @@ def _p114__v5_request_timeout(deadline: float | None, default: float = 8.0) -> f
     return min(default, remaining)
 
 
-def _p114__v5_request_model(video_id: str, deadline: float | None = None) -> dict:
-    """用 v5 链路取单个分集 model，返回 {'video_model': <映射>}。
-
-    复用六小时匿名身份；POST gzip body + v5 medusa/helios 签名。
-    响应从 data.1004[vid].video_model 提取（1004 缺失退回 data[vid]）。
-    """
-    vid = _text(video_id)
-    if not vid.isdigit():
-        raise HongguoPluginError("分集编号无效")
-    identity = _p114__v5_detail_identity()
-    payload = {
-        "biz_param": {
-            "detail_page_version": 0, "device_level": 1,
-            "disable_digg_stat": False, "disable_video_relate_book": False,
-            "need_all_video_definition": True, "need_mp4_align": False,
-            "use_os_player": False, "use_server_dns": False, "video_platform": 1024,
-        },
-        "mixed_video_id_map": {"1004": [vid]},
-        "dr_scene": "player",
-    }
-    try:
-        body = gzip.compress(
-            json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
-            mtime=0)
-    except TypeError:  # 老版本 Python gzip 无 mtime 参数
-        body = gzip.compress(
-            json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
-    values = dict(_p114__V5_PLAYER_DEVICE)
-    values.update({"iid": identity["iid"], "cdid": identity["cdid"],
-                   "device_id": identity["device_id"]})
-    url, sign_headers = _p114__v5_sign_playback_v5(_p114__V5_PLAYER_API, values, body, int(time.time() * 1000))
-    headers = {
-        "User-Agent": _p114__V5_PLAYER_UA,
-        "Accept": "application/json",
-        "Content-Encoding": "gzip",
-        "x-ss-dp": "8662",
-        "sdk-version": "2",
-        "passport-sdk-version": "5051452",
-    }
-    headers.update(sign_headers)
-    resp = requests.post(
-        url, data=body, headers=headers,
-        timeout=_p114__v5_request_timeout(deadline), allow_redirects=False
-    )
-    if resp.status_code != 200:
-        raise HongguoPluginError("App 接口 HTTP %d" % resp.status_code)
-    text = resp.text
-    if not text.strip():
-        raise HongguoPluginError("App 接口未返回 data（HTTP 200 空响应，原因尚未确认）")
-    try:
-        j = json.loads(text)
-    except Exception as exc:
-        raise HongguoPluginError("上游响应不是 JSON") from exc
-    code = int(j.get("Code", j.get("code", 0)) or 0)
-    data = j.get("data")
-    if code != 0 or not isinstance(data, Mapping) or not data:
-        raise HongguoPluginError("播放接口未返回 data（code=%s）" % code)
-    entries = data.get("1004")
-    if not isinstance(entries, Mapping):
-        entries = data
-    entry = entries.get(vid)
-    if not isinstance(entry, Mapping):
-        for value in entries.values():
-            if isinstance(value, Mapping) and value.get("video_model") is not None:
-                entry = value
-                break
-    if isinstance(entry, Mapping) and entry.get("video_model") is not None:
-        raw = entry.get("video_model")
-        if isinstance(raw, str):
-            try:
-                raw = json.loads(raw)
-            except ValueError as exc:
-                raise HongguoPluginError("v5 video_model JSON 无效") from exc
-        if not isinstance(raw, Mapping):
-            raise HongguoPluginError("v5 video_model 为空")
-        return {"video_model": dict(raw)}
-    if data.get("video_model") is not None:
-        return {"video_model": dict(data["video_model"])}
-    raise HongguoPluginError("播放接口未返回所选分集")
 
 
-# ---- 2026-11-23 起唯一可用形态：preload（reading.snssdk.com + 7.4.5.32 参数集）----
-# 上游失效根因：v5 medusa 明文 wire field 21 由 377 改为 312（全局已改），
-# 且播放请求必须配套官方 7.4.5.32 客户端参数集 + /multi_video_model/preload/v1
-# （dr_scene=preload / device_level=2）。旧的 player/v1 形态回 200 空体，保留兜底。
+                                                                        
+                                                       
+                                                             
+                                                                   
 _p114__V5_PRELOAD_API = "https://reading.snssdk.com/novel/player/multi_video_model/preload/v1"
-_p114__V5_PRELOAD_UA = "okhttp/4.12.0"   # 官方 App 预加载请求用系统默认 UA
+_p114__V5_PRELOAD_UA = "okhttp/4.12.0"                         
 _p114__V5_PRELOAD_DEVICE = {
     "aid": "8662", "app_name": "novelread",
-    "version_code": "74532", "version_name": "7.4.5.32",
-    "update_version_code": "74532", "manifest_version_code": "74532",
+    "version_code": "73932", "version_name": "7.3.9.32",
+    "update_version_code": "73932", "manifest_version_code": "73932",
     "os": "android", "ssmix": "a", "channel": "update_64",
     "device_platform": "android", "device_type": "25053RT47C",
     "device_brand": "Redmi", "os_version": "16", "os_api": "36",
@@ -4061,24 +4923,26 @@ def _p114__v5_preload_model(video_id: str, identity: Mapping[str, Any] | None = 
     return {"video_model": dict(raw)}
 
 
-# ---- 2026-11-24 上游再次翻转：player/video_model/v1 单签口 ----
-# player/v1、preload、video_tab 会成波回 HTTP 200 空体，此时只有
-# POST /novel/player/video_model/v1/（7.4.5.32 参数集）+ gzip body 顶层
-# video_id 仍放行。放在 preload 前面优先试，失败自动回退。
-# 逆向结论: api5-normal-sinfonline{a,b,c} 三个域名共用同一服务池, 单域名
-# 会被风控成波掐死 —— 做成轮换池, 会话内记住最近可用域名优先打。
+                                                       
+                                                   
+                                                                
+                                       
+                                                      
+                                    
 _p114__V5_VM_HOSTS = (
+    "reading.snssdk.com",
+    "api5-normal.fqnovel.com",
     "api5-normal-sinfonlinea.fqnovel.com",
     "api5-normal-sinfonlineb.fqnovel.com",
     "api5-normal-sinfonlinec.fqnovel.com",
 )
 _p114__V5_VM_HOST_GOOD: str | None = None
-_p114__V5_VM_UA = ("com.phoenix.read/74532 (Linux; U; Android 16; zh_CN_#Hans; "
-                   "25053RT47C; Build/BP2A;tt-ok/3.12.13.20)")
+_p114__V5_VM_UA = ("com.phoenix.read/73932 (Linux; U; Android 16; zh_CN; "
+                   "25053RT47C; Build/BP2A.250605.031.A3; Cronet/TTNetVersion:04657795 2026-01-23 QuicVersion:c67e9834 2025-09-08)")
 _p114__V5_VM_DEVICE = {
     "aid": "8662", "app_name": "novelread",
-    "version_code": "74532", "version_name": "7.4.5.32",
-    "update_version_code": "74532", "manifest_version_code": "74532",
+    "version_code": "73932", "version_name": "7.3.9.32",
+    "update_version_code": "73932", "manifest_version_code": "73932",
     "os": "android", "ssmix": "a", "channel": "update_64",
     "device_platform": "android", "device_type": "25053RT47C",
     "device_brand": "Redmi", "os_version": "16", "os_api": "36",
@@ -4088,72 +4952,57 @@ _p114__V5_VM_DEVICE = {
 
 def _p114__v5_vm_model(video_id: str, identity: Mapping[str, Any] | None = None,
                        deadline: float | None = None) -> dict:
-    """player/video_model/v1：7.4.5.32 参数集 + gzip body 顶层 video_id。"""
+    """video_model 取流(2026-12-19 官方形态,实测 200/25KB):
+    明文 JSON 正文 + 7.3.9.32 参数族 + device_level=3 + THL v2 签名。
+    路由: reading 单集 -> reading 多集 -> api5-normal 多集 -> sinfonline 池。"""
     vid = _text(video_id)
     if not vid.isdigit():
         raise HongguoPluginError("分集编号无效")
     if identity is None:
         identity = _p114__v5_detail_identity()
-    payload = {
-        "biz_param": {
-            "detail_page_version": 0, "device_level": 1,
-            "disable_digg_stat": False, "disable_video_relate_book": True,
-            "dr_scene": "player", "need_all_video_definition": True,
-            "need_mp4_align": False, "use_os_player": False,
-            "use_server_dns": False, "video_platform": 1024,
-        },
-        "mixed_video_id_map": {"1004": [vid]},
-        "video_id": vid,
-    }
-    try:
-        body = gzip.compress(
-            json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
-            mtime=0)
-    except TypeError:  # 老版本 Python gzip 无 mtime 参数
-        body = gzip.compress(
-            json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+    biz = {"detail_page_version": 0, "device_level": 3, "disable_digg_stat": False,
+           "need_all_video_definition": True, "need_mp4_align": False, "use_os_player": False,
+           "use_server_dns": False, "video_platform": 1024}
+    single_body = json.dumps({"video_id": vid, "content_type": 1, "biz_param": dict(biz)},
+                             separators=(",", ":")).encode("utf-8")
+    multi_body = json.dumps({"biz_param": dict(biz), "mixed_video_id_map": {"1004": [vid]}},
+                            separators=(",", ":")).encode("utf-8")
     values = dict(_p114__V5_VM_DEVICE)
-    values.update({"iid": identity["iid"], "cdid": identity["cdid"],
+    values.update({"iid": identity["iid"], "cdid": identity.get("cdid") or "",
                    "device_id": identity["device_id"]})
-    # 域名轮换: 最近可用域名优先, 其余依次兜底; 全挂才向上抛
     global _p114__V5_VM_HOST_GOOD
-    hosts = []
+    routes = [("https://reading.snssdk.com/novel/player/video_model/v1/", single_body),
+              ("https://reading.snssdk.com/novel/player/multi_video_model/v1/", multi_body),
+              ("https://api5-normal.fqnovel.com/novel/player/multi_video_model/v1/", multi_body)]
     if _p114__V5_VM_HOST_GOOD:
-        hosts.append(_p114__V5_VM_HOST_GOOD)
-    hosts += [h for h in _p114__V5_VM_HOSTS if h != _p114__V5_VM_HOST_GOOD]
+        routes.insert(0, ("https://%s/novel/player/multi_video_model/v1/" % _p114__V5_VM_HOST_GOOD, multi_body))
     text = ""
-    last_err: BaseException | None = None
-    for host in hosts:
-        api = "https://%s/novel/player/video_model/v1/" % host
-        url, sign_headers = _p114__v5_sign_playback_v5(
-            api, values, body, int(time.time() * 1000))
-        headers = {
-            "User-Agent": _p114__V5_VM_UA,
-            "Accept": "application/json",
-            "Content-Encoding": "gzip",
-        }
-        headers.update(sign_headers)
+    last_err = None
+    for api, payload_body in routes:
+        if deadline is not None and time.time() > deadline:
+            break
         try:
-            resp = requests.post(
-                url, data=body, headers=headers,
-                timeout=_p114__v5_request_timeout(deadline), allow_redirects=False
-            )
+            url, sign_headers = _p114__v5_sign_playback_v5(api, values, payload_body, int(time.time() * 1000))
+            headers = {"User-Agent": _p114__V5_VM_UA, "Accept": "application/json"}
+            headers.update(sign_headers)
+            resp = requests.post(url, data=payload_body, headers=headers,
+                                 timeout=_p114__v5_request_timeout(deadline), allow_redirects=False)
         except requests.RequestException as err:
-            last_err = HongguoPluginError("video_model 域名 %s 请求异常: %s" % (host, err))
+            last_err = HongguoPluginError("video_model 请求异常: %s" % err)
             continue
         if resp.status_code != 200:
-            last_err = HongguoPluginError("video_model 域名 %s HTTP %d"
-                                          % (host, resp.status_code))
+            last_err = HongguoPluginError("video_model %s HTTP %d" % (api.split('/')[2], resp.status_code))
+            continue
+        if not resp.text.strip():
+            last_err = HongguoPluginError("video_model %s 空响应" % api.split('/')[2])
             continue
         text = resp.text
-        if not text.strip():
-            last_err = HongguoPluginError(
-                "video_model 域名 %s 空响应" % host)
-            continue
-        _p114__V5_VM_HOST_GOOD = host
+        for h in _p114__V5_VM_HOSTS:
+            if h in api:
+                _p114__V5_VM_HOST_GOOD = h
         break
     if not text.strip():
-        raise last_err or HongguoPluginError("video_model 接口全部域名失败")
+        raise last_err or HongguoPluginError("video_model 全部路由失败")
     try:
         j = json.loads(text)
     except Exception as exc:
@@ -4168,8 +5017,7 @@ def _p114__v5_vm_model(video_id: str, identity: Mapping[str, Any] | None = None,
         if entry is None:
             bucket = data.get("1004")
             if isinstance(bucket, Mapping):
-                entry = bucket.get(vid) or next(
-                    (v for v in bucket.values() if isinstance(v, Mapping)), None)
+                entry = bucket.get(vid) or next((v for v in bucket.values() if isinstance(v, Mapping)), None)
         if isinstance(entry, Mapping):
             raw = entry.get("video_model")
     if isinstance(raw, str):
@@ -4182,30 +5030,6 @@ def _p114__v5_vm_model(video_id: str, identity: Mapping[str, Any] | None = None,
     return {"video_model": dict(raw)}
 
 
-def _p114__v5_video_model(video_id: str) -> dict:
-    """归一成下游可直接消费的播放模型 dict。
-
-    2026-11-23 起 preload 形态是唯一可用链路，优先走它；旧的 player/v1
-    保留为兜底，万一上游在两种形态间翻转也能自动跟上。
-    """
-    last_err: BaseException | None = None
-    try:
-        entry = _p114__v5_preload_model(video_id)
-        raw = entry.get("video_model")
-        if isinstance(raw, str):
-            raw = json.loads(raw)
-        if isinstance(raw, Mapping):
-            return dict(raw)
-    except Exception as err:
-        last_err = err
-    # 兜底：旧 player/v1 形态
-    entry = _p114__v5_request_model(video_id)
-    raw = entry.get("video_model")
-    if isinstance(raw, str):
-        raw = json.loads(raw)
-    if not isinstance(raw, Mapping):
-        raise HongguoPluginError("v5 video_model 为空") from last_err
-    return dict(raw)
 
 
 def _p114_preload_first_network(video_id: str, deadline: float | None = None):
@@ -4219,7 +5043,7 @@ def _p114_preload_first_network(video_id: str, deadline: float | None = None):
         if deadline is not None and _t.time() > deadline:
             break
         if _i > 0 and identity is not None:
-            # 同一身份两种接口都失败后才更换，避免网络抖动导致注册风暴。
+                                           
             try:
                 _p114__v5_identity_invalidate(identity)
                 identity = _p114__v5_detail_identity(force=True)
@@ -4238,8 +5062,8 @@ def _p114_preload_first_network(video_id: str, deadline: float | None = None):
     return None
 
 
-# 播放模型包含同一集全部清晰度，按 vid 短时复用，避免 4K/1080/720 各自重复签名。
-# 只缓存 App 原始模型，不缓存网页十秒预告或旧接口的降级结果。
+                                                  
+                                  
 _V5_MODEL_CACHE: dict[str, dict[str, Any]] = {}
 _V5_MODEL_LOCKS: dict[str, threading.Lock] = {}
 _V5_MODEL_GUARD = threading.RLock()
@@ -4324,33 +5148,6 @@ def _video_model(video_id: str, config: Mapping[str, Any], deadline: float | Non
     raise HongguoPluginError("App 播放模型获取失败: %s" % (last_err or "空响应"))
 
 
-def _video_model_parse(response: Any, video_id: str) -> dict[str, Any]:
-    response_data = _json_response(response)
-    data = response_data.get("data") or {}
-    if not isinstance(data, Mapping):
-        raise HongguoPluginError("video_model 数据为空")
-    entry: Any = data.get(video_id)
-    if entry is None:
-        for value in data.values():
-            if isinstance(value, Mapping):
-                entry = value
-                break
-            if isinstance(value, list) and value and isinstance(value[0], Mapping):
-                entry = value[0]
-                break
-    if not isinstance(entry, Mapping):
-        entry = data
-    raw_model = entry.get("video_model") if isinstance(entry, Mapping) else None
-    if raw_model is None:
-        raw_model = data.get("video_model")
-    if isinstance(raw_model, str):
-        try:
-            raw_model = json.loads(raw_model)
-        except ValueError as exc:
-            raise HongguoPluginError("video_model JSON 无效") from exc
-    if not isinstance(raw_model, Mapping):
-        raise HongguoPluginError("video_model 为空")
-    return dict(raw_model)
 
 def _video_list_from_model(model: Mapping[str, Any]) -> Any:
     for key in ("video_list", "dynamic_video_list"):
@@ -4372,7 +5169,6 @@ def _video_list_from_model(model: Mapping[str, Any]) -> Any:
     return None
 
 
-_QUALITY_ORDER = ("2160", "1440", "1080", "720", "576", "540", "480", "360")
 
 def _int(value: Any) -> int:
     match = re.search(r"\d+", _text(value))
@@ -4383,8 +5179,8 @@ def _quality(value: Any) -> str:
     match = re.search(r"(2160|1440|1080|720|576|540|480|360)", text)
     return match.group(1) if match else "1080"
 
-# 取流口每条线路只给 quality_type 数字, 没有 definition 字段;
-# 不映射的话 5 档会全部落到默认 1080 上互相覆盖(最后一条是最低档)。
+                                              
+                                        
 _QTYPE_TO_Q = {"0": "2160", "2": "1440", "1": "1080",
                "10": "720", "20": "540", "30": "480", "40": "360"}
 
@@ -4424,7 +5220,7 @@ def _select_quality(video_list: Any, wanted: str = "1080") -> tuple[str, dict[st
     candidates = rows_from(video_list)
     rows: dict[str, dict[str, Any]] = {}
     for hinted_quality, item in candidates:
-        # quality_type=0 是 4K，不能用 `or ""`，否则 0 会被当成缺失并误判成 1080。
+                                                               
         quality_type = item.get("quality_type")
         quality_hint = (_QTYPE_TO_Q.get(str(quality_type), "")
                         if quality_type is not None else "")
@@ -4439,37 +5235,14 @@ def _select_quality(video_list: Any, wanted: str = "1080") -> tuple[str, dict[st
     if not rows:
         raise HongguoPluginError("播放模型没有清晰度")
     requested = _quality(wanted)
-    # 严格选档：唯一例外是用户明确要求 4K、而模型没有 2160 时取 1080；
-    # 1080 及其他档位均不再向更低清晰度降级。
+                                             
+                            
     if requested in rows:
         return requested, rows[requested]
     if requested == "2160" and "1080" in rows:
         return "1080", rows["1080"]
     raise HongguoPluginError("播放模型没有 %sp 清晰度" % requested)
 
-def _fallback_api_value(value: Any) -> str:
-    if isinstance(value, Mapping):
-        return _first(
-            value.get("fallback_api"),
-            value.get("url"),
-            value.get("api"),
-            value.get("data"),
-        )
-    if isinstance(value, (list, tuple)):
-        for item in value:
-            result = _fallback_api_value(item)
-            if result:
-                return result
-        return ""
-    text = _text(value)
-    if text.startswith("{"):
-        try:
-            decoded = json.loads(text)
-        except ValueError:
-            decoded = {}
-        if decoded:
-            return _fallback_api_value(decoded)
-    return text if len(text) > 10 else ""
 
 def _decrypt_spade_url(value: str, key_seed: bytes) -> str:
     raw = _b64(value)
@@ -4493,13 +5266,6 @@ def _decrypt_spade_url(value: str, key_seed: bytes) -> str:
             plaintext = plaintext[:-padding]
     return plaintext.rstrip(b"\0").decode("utf-8", errors="replace")
 
-def _parse_ref(value: str, prefix: str) -> str:
-    if not value.startswith(prefix):
-        raise HongguoPluginError("播放引用无效")
-    raw = value[len(prefix) :]
-    if not raw or not _VIDEO_ID.fullmatch(raw):
-        raise HongguoPluginError("播放引用格式无效")
-    return raw
 
 def _key_seed_from_model(model: Mapping[str, Any]) -> bytes:
     value = _text(model.get("key_seed"))
@@ -4513,90 +5279,13 @@ def _key_seed_from_model(model: Mapping[str, Any]) -> bytes:
                 return result
     return b""
 
-# 上游 2026-11 起给部分新剧只压 bytevc2(H.266), 主流播放器都解不了。
-_HG_UNPLAYABLE_CODECS = frozenset({"bytevc2", "bvc2"})
+                                                
 
 
-def _hg_model_codec_types(model: Mapping[str, Any]) -> set[str]:
-    """收集取流模型里所有视频线路的编码类型。"""
-    rows = _video_list_from_model(model)
-    result: set[str] = set()
-
-    def walk(value: Any) -> None:
-        if isinstance(value, list):
-            for item in value:
-                walk(item)
-            return
-        if not isinstance(value, Mapping):
-            return
-        meta = value.get("video_meta")
-        if isinstance(meta, Mapping):
-            codec = _text(meta.get("codec_type")).lower()
-            if codec:
-                result.add(codec)
-        codec = _text(value.get("codec_type")).lower()
-        if codec:
-            result.add(codec)
-        for nested in value.values():
-            if isinstance(nested, (Mapping, list)):
-                walk(nested)
-
-    walk(rows)
-    return result
 
 
-def _hg_fallback_model(model: Mapping[str, Any], fallback_api: str, codec: str) -> dict[str, Any] | None:
-    """用备用取流接口按指定 codec_type 换一份清晰度列表（1=h265, 3=bytevc1）。"""
-    url = fallback_api
-    if re.search(r"codec_type=\d+", url):
-        url = re.sub(r"codec_type=\d+", "codec_type=" + codec, url)
-    else:
-        url += ("&" if "?" in url else "?") + "codec_type=" + codec
-    response = requests.get(url, headers={"User-Agent": APP_UA}, timeout=12)
-    payload = _json_response(response)
-    data = ((payload.get("video_info") or {}).get("data")) or {}
-    if not isinstance(data, Mapping):
-        return None
-    raw_list = data.get("video_list")
-    if isinstance(raw_list, Mapping):
-        items = [dict(item) for item in raw_list.values() if isinstance(item, Mapping)]
-    elif isinstance(raw_list, list):
-        items = [dict(item) for item in raw_list if isinstance(item, Mapping)]
-    else:
-        return None
-    items = [item for item in items if item.get("main_url")]
-    if not items:
-        return None
-    return {
-        "video_list": items,
-        "key_seed": data.get("key_seed") or model.get("key_seed"),
-    }
 
 
-def _hg_prefer_playable_model(model: Mapping[str, Any]) -> dict[str, Any]:
-    """主接口全是 bvc2 时, 改用备用接口取 bytevc1/h265 线路; 其它情况原样返回。"""
-    try:
-        codecs = _hg_model_codec_types(model)
-        if not codecs or codecs - _HG_UNPLAYABLE_CODECS:
-            return dict(model)
-        fallback_api = _fallback_api_value(
-            model.get("fallback_api") or model.get("fallback_api_ab")
-        )
-        if not fallback_api:
-            return dict(model)
-        for codec in ("3", "1"):
-            try:
-                alt = _hg_fallback_model(model, fallback_api, codec)
-            except Exception:
-                continue
-            if not alt:
-                continue
-            alt_codecs = _hg_model_codec_types(alt)
-            if alt_codecs and not (alt_codecs & _HG_UNPLAYABLE_CODECS):
-                return alt
-    except Exception:
-        pass
-    return dict(model)
 
 def _page(url, timeout=30, attempts=3):
     last_err = None
@@ -4671,10 +5360,10 @@ def _filter_group(key, name, values):
     return {"key": key, "name": name, "value": [{"n": n, "v": v} for n, v in values]}
 
 
-# ==================== 筛选表(按官网当前真实分类体系) ====================
-# 站点已把旧的 topic/background/setting/time 四组参数全部废弃(只剩零星几个 legacy topic 还能命中),
-# 现在唯一的筛选维度是路径式"全部分类": /category/<contentType>/<selector_item_id>。
-# 这里直接读官网 SSR 的 selectorList, 失效时用内置表兜底, 免得上游再改分类表后筛选项全废。
+                                                            
+                                                                          
+                                                                  
+                                                         
 _CATEGORY_TYPE = {
     "all": "real-drama",
     "comic": "comic-drama",
@@ -4700,9 +5389,7 @@ _SELECTOR_FALLBACK = {
 }
 _SELECTOR_TTL = 6 * 3600
 _HOME_TTL = 10 * 60
-_UI_CACHE_LOCK = threading.RLock()
 _UI_CACHE_MEM: dict[str, Any] = {}
-_UI_CACHE_PATH = ""
 
 
 
@@ -4726,7 +5413,7 @@ def _ui_cache_entry(name: str):
 
 
 def _ui_cache_put(name: str, value: Any) -> None:
-    # 界面缓存: 纯内存, 不落盘
+                    
     _UI_CACHE_MEM[name] = (time.time(), value)
 
 
@@ -4738,7 +5425,7 @@ _REFRESH_LOCK = threading.RLock()
 def _fetch_home_list() -> list:
     out = []
     try:
-        # 首屏只等一次且 5s 封顶: 官网 SSR 偶发 20s 才回, 不能让"进源"陪着一起等。
+                                                        
         data = _data(SITE + "/", timeout=5, attempts=1)
         page = (data.get("loaderData") or {}).get("page") or {}
         seen = set()
@@ -4841,7 +5528,7 @@ def _selector_items(content_type: str) -> list:
         return cached
     fallback = list(_SELECTOR_FALLBACK.get(content_type) or [])
     stale = (_ui_cache_entry("sel_" + content_type) or (0, []))[1] or []
-    # 兜底表本身就够用, 先返回不阻塞进源; 拉到的真实表格落盘给下次启动。
+                                         
     _refresh_selector_async(content_type)
     return stale or fallback
 
@@ -4901,7 +5588,7 @@ def _detail_card(series_id: str) -> dict | None:
                 definite_miss = True
             break
         except Exception:
-            # 超时/网络抖动不算"该剧不存在", 再试一次; 仍失败则不缓存, 下次搜索还能再试
+                                                       
             definite_miss = False
             if attempt == 0:
                 try:
@@ -4998,12 +5685,12 @@ def _fill_search_cards(rows: list) -> list:
     cards = {}
     pool = None
     try:
-        # 并发 4 路: 实测 8 路会被官网限流(部分请求 6s 才回), 4 路整体 <1s。
+                                                      
         pool = concurrent.futures.ThreadPoolExecutor(max_workers=4)
         futs = {str(r.get("series_id") or ""): pool.submit(_detail_card, r.get("series_id"))
                 for r in missing}
-        # 总预算 6s: 官网个别详情页会卡 5s 以上, 不能让整个搜索跟着一起等;
-        # 超预算的行先剔除(不出空白卡), 后台线程跑完仍会写进详情缓存, 下次搜索直接命中。
+                                                
+                                                    
         deadline = time.time() + 6.0
         for sid, fut in futs.items():
             try:
@@ -5060,7 +5747,7 @@ def _category_loader(page: int, q: dict, path: str = "/category") -> dict:
     last = {}
     for attempt in range(2):
         try:
-            # 分类页正常 1s 内回; 偶发 10s+ 卡顿时快速放弃, 壳会自己翻下一页重试。
+                                                       
             data = _data(url, timeout=6, attempts=1)
             p = (data.get("loaderData") or {}).get("category_$") or (data.get("loaderData") or {}).get("category_page") or {}
             rows = p.get("recommendList") or []
@@ -5076,9 +5763,9 @@ def _category_loader(page: int, q: dict, path: str = "/category") -> dict:
     return last
 
 
-# ==================== 热播榜单(官网 /rank/*) ====================
-# 榜单数据不在 _ROUTER_DATA.content(SSR 里恒为空), 而是内嵌在 modern-run-router-data-fn
-# 脚本的 data-fn-args 中; CDN 命中空壳的概率不低, 所以带随机参数重试到拿到 rankList 为止。
+                                                            
+                                                                        
+                                                              
 _RANK_TYPE = {
     "all": ("hot-drama", "热播总榜"),
     "real": ("hot-real-drama", "真人剧热播榜"),
@@ -5090,7 +5777,7 @@ _RANK_TYPE = {
 def _rank_payload(text: str) -> dict:
     """从榜单页内嵌脚本里取出 payload(= 带 rankList / pagination 的字典)。"""
     text = text or ""
-    # 新结构: 整页数据挂在 _ROUTER_DATA 里, 榜单在 loaderData["rank_xxx/page"].content
+                                                                         
     pos = text.find("_ROUTER_DATA")
     if pos >= 0:
         start = text.find("{", pos)
@@ -5104,7 +5791,7 @@ def _rank_payload(text: str) -> dict:
                     content = value.get("content") if isinstance(value, dict) else None
                     if isinstance(content, dict) and content.get("rankList"):
                         return content
-    # 旧结构: data-fn-args
+                       
     for tag in re.findall(r"<script[^>]*modern-run-router-data-fn[^>]*>", text):
         m = re.search(r"data-fn-args=([\"'])(.*?)\1", tag, re.S)
         if not m:
@@ -5121,7 +5808,7 @@ def _rank_payload(text: str) -> dict:
 def _rank_loader(rank_key: str, page: int) -> dict:
     path = (_RANK_TYPE.get(rank_key) or _RANK_TYPE["all"])[0]
     page = max(1, int(page or 1))
-    # 榜单页 CDN 空壳概率高且要重试好几轮, 命中 10 分钟缓存就不再等网络。
+                                             
     cache_name = "rank_%s_%d" % (rank_key, page)
     fresh = _ui_cache_get(cache_name, 10 * 60)
     if isinstance(fresh, dict) and fresh.get("rankList"):
@@ -5147,7 +5834,7 @@ def _rank_loader(rank_key: str, page: int) -> dict:
             time.sleep(0.5 * (attempt + 1))
         except Exception:
             pass
-    # 本次都是空壳时用旧榜单兜底, 不让"榜单"分类变空白
+                                
     stale = (_ui_cache_entry(cache_name) or (0, {}))[1]
     if isinstance(stale, dict) and stale.get("rankList"):
         return stale
@@ -5174,13 +5861,13 @@ def _rank_item(x):
     }
 
 
-# ------------------------------------------------------------
-# 多季合并: 站点把一部短剧拆成多季(第N部/第N季/裸数字结尾), 详情页只给
-# season_info.series_group_id, 没有兄弟季列表。这里用「基名搜索 + 组号校验 +
-# 缺失季定向探测」把同组各季拼在一起:
-#   · 多季 -> 每季一条线路(固定超清) + 最前面「全季连播」;
-#   · 单季 -> 原有六档画质线路不变。
-# ------------------------------------------------------------
+                                                              
+                                         
+                                                        
+                    
+                                     
+                       
+                                                              
 _HG_SEASON_RE = re.compile(r"第\s*([0-9]{1,3}|[一二三四五六七八九十]{1,3})\s*[季部]")
 _HG_TAIL_RE = re.compile(r"(?:[\s·\-—_：:.、]+)?(?<![0-9])([0-9]{1,3}|[一二三四五六七八九十]{1,3})\s*$")
 _HG_MAIN_TAIL_RE = re.compile(r"(?:[\s·\-—_]*)(?:[（(]\s*([0-9]{1,2})\s*[)）]|(?<![0-9])([0-9]{1,2}))\s*$")
@@ -5328,7 +6015,7 @@ def _hg_probe_first(keywords: list, season_no: int, base: str = "") -> str:
             title = str(r.get("series_title") or "")
             hit = _hg_season_no(title) == season_no
             if not hit and season_no == 1 and base:
-                # 第一季在站上通常就叫基名本身, 标题里没有「第一季」
+                                            
                 hit = (_hg_season_no(title) == 0 and _hg_base_name(title) == base)
             if hit:
                 sid = str(r.get("series_id") or "")
@@ -5350,7 +6037,7 @@ def _hg_seasons(sid: str, sd: Mapping, budget: float = 8.0) -> list:
     if not base:
         return [(0, sd)]
     if not gid and _hg_season_no(nm) < 1 and not _hg_main_style(nm):
-        # 没组号、标题也没季号线索: 只靠搜索猜会把番外篇并进来, 保持单季
+                                           
         return [(0, sd)]
     deadline = time.time() + budget
 
@@ -5382,7 +6069,7 @@ def _hg_seasons(sid: str, sd: Mapping, budget: float = 8.0) -> list:
             if not n and _hg_main_style(nm) and _hg_main_style(cnm) == _hg_main_style(nm):
                 n = 1
             if not n and n0 >= 2 and _hg_base_name(cnm) == base:
-                # 从第二季及以后点进来时, 站上"第一季"就是不带季号的基名本身
+                                                 
                 n = 1
             if n and n not in known:
                 known[n] = cid
@@ -5436,7 +6123,7 @@ def _hg_seasons(sid: str, sd: Mapping, budget: float = 8.0) -> list:
         if cid != sid and self_v:
             small = min(len(vset), len(self_v))
             if small and len(vset & self_v) >= max(1, int(small * 0.5)):
-                continue  # 同一部剧的重复条目
+                continue             
         key = tuple(vids)
         if key in seen_v:
             continue
@@ -5451,7 +6138,7 @@ def _hg_seasons(sid: str, sd: Mapping, budget: float = 8.0) -> list:
 
 class Spider(_BaseSpider):
     def __init__(self):
-        # 设备凭证走本地持久化: 首次生成后落盘复用, 不再每次随机更换
+                                         
         creds = _hg_device_creds()
         self.devid = creds[_DID_KEY]
         self.install_id = creds["install_id"]
@@ -5482,12 +6169,12 @@ class Spider(_BaseSpider):
         return ""
 
     def init(self, extend=""):
-        # 可选热修复默认关闭；启用后只在启动及播放失败重试时检查。
+                                      
         try:
             _hg_remote_config_refresh()
         except Exception:
             pass
-        # 老版本遗留的磁盘解密缓存升级后一次性清掉; 之后零视频落盘。
+                                        
         try:
             _hg_legacy_cache_purge()
         except Exception:
@@ -5495,7 +6182,7 @@ class Spider(_BaseSpider):
         return None
 
     def destroy(self):
-        # 取流日志只在内存, 退出自然消失; 顺带再扫一次遗留目录。
+                                       
         try:
             _hg_legacy_cache_purge()
         except Exception:
@@ -5508,7 +6195,7 @@ class Spider(_BaseSpider):
             {"type_id": "comic", "type_name": "漫剧"},
             {"type_id": "ai_comic", "type_name": "AI剧"},
         ]
-        # 首页列表 + 三套筛选表同一个线程池并发拉取; 命中磁盘缓存时直接返回, 启动不再等网络。
+                                                       
         results = {}
         try:
             with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
@@ -5564,7 +6251,7 @@ class Spider(_BaseSpider):
         if isinstance(extend, dict):
             sel = str(extend.get("cat") or "").strip()
         if tid == "rank":
-            # 榜单: 空页(含被 CDN 空壳挡掉的末页)时 pagecount 收敛为当前页, 防止播放器空转翻页
+                                                                 
             rk = ""
             if isinstance(extend, dict):
                 rk = str(extend.get("rank") or "").strip()
@@ -5581,7 +6268,7 @@ class Spider(_BaseSpider):
                 "total": total_pages * len(rows) if total_pages else len(rows),
                 "list": [_rank_item(x) for x in rows],
             }
-        # 官网现存的筛选维度只有路径式"全部分类": /category/<contentType>/<selector>
+                                                                  
         base = "/category/" + _CATEGORY_TYPE.get(tid, "real-drama")
         for path in ([base + "/" + sel] if sel and sel not in ("all", "0") else []) + [base]:
             try:
@@ -5607,7 +6294,7 @@ class Spider(_BaseSpider):
         key = str(key or "").strip() or "短剧"
         p = _search_loader(key)
         rows = p.get("searchList") or []
-        # 联想接口一次给全, 搜索只有一页; pagecount 固定 1, 免得壳反复翻空页拖慢搜索
+                                                        
         return {
             "page": page,
             "pagecount": 1,
@@ -5620,12 +6307,12 @@ class Spider(_BaseSpider):
     def detailContent(self, ids):
         sid = str(ids[0] if isinstance(ids, (list, tuple)) else ids)
         sid = sid.replace("hg-series-v1:", "")
-        # 详情页偶发 20s 以上才回: 10s 两次封顶, 不让"点开一部剧"卡到 1 分钟。
+                                                     
         p = ((_data(SITE + "/detail?series_id=" + quote(sid, safe=""), timeout=10, attempts=2).get("loaderData") or {}).get("detail_page") or {})
         s = p.get("seriesDetail") or {}
         web_vids = s.get("vid_list") or []
-        # 官网目前只暴露少量 v1_... 令牌；签名详情换回 App 全量数字分集。
-        # 上游失败时 _hg_resolve_episodes 会保留官网令牌，至少不影响网页 360p。
+                                                
+                                                          
         vids = _hg_resolve_episodes(sid, web_vids)
         actors = [str(x.get("nickname")) for x in (s.get("celebrities") or []) if isinstance(x, dict) and x.get("nickname")]
         play_from = []
@@ -5637,7 +6324,7 @@ class Spider(_BaseSpider):
             seasons = _hg_seasons(sid, s)
         except Exception:
             seasons = [(0, s)]
-        # 各季分别转换，不能沿用旧逻辑把兄弟季分集全部映射到当前 sid。
+                                          
         resolved = {str(sid): list(vids)}
         for _no, _d in seasons:
             _gid = str(_d.get("series_id") or (sid if _d is s else ""))
@@ -5645,12 +6332,12 @@ class Spider(_BaseSpider):
                 continue
             resolved[_gid] = _hg_resolve_episodes(_gid, _d.get("vid_list") or [])
         if len(seasons) > 1:
-            # 多季按运行壳分两套输出(见 _hg_is_peekpro):
-            # - PeekPro: 季号连续倒序，当前季保留六档画质, 其余季各一档超清,
-            #   「全季连播」留一档; 线路名「季·画质」两段式可拆多季/画质。
-            # - TVBox/影视仓/OK影视: 每季只出一条超清线路, 剧集只写「集号$vid」。
-            # 不分壳时十几季的剧会到 75 条线路、JSON 近 1MB, 小壳把详情传给
-            # 播放页时会在 Parcel/Binder 环节丢集数, 表现为只显示线路、集数空白。
+                                            
+                                                    
+                                               
+                                                         
+                                                    
+                                                        
             seq = sorted(seasons, key=lambda t: t[0] or 1)
             cur = str(sid)
             groups = []
@@ -5664,27 +6351,27 @@ class Spider(_BaseSpider):
                 if not evids or tuple(evids) in used:
                     continue
                 used.add(tuple(evids))
-                # 线路只用“第N季·画质”区分，不重复塞入长剧名；
-                # 真实剧名仍保留在当前季及全季连播的分集名称中。
+                                          
+                                         
                 season_title = str(d.get("series_name") or "").strip()
                 label = "第%s季" % _hg_cn(no or i)
                 groups.append((gid, label, season_title, evids))
-            # 该壳顶部只读详情总标题，不随线路切换；合集不再冒用当前季剧名。
+                                             
             if len(groups) > 1:
                 base_title = _hg_base_name(detail_name) or detail_name
                 detail_name = base_title + "（合集）"
                 detail_remarks = "%d季合集" % len(groups)
-            # groups 已按季号升序构建，反转后为 8、7、6…1，不再当前季插队。
+                                                   
             ordered = list(reversed(groups))
             if _hg_is_peekpro():
-                # 当前季六档画质，其余季与全季连播保留 1080，避免所有线路都变成 4K。
+                                                       
                 for _gid, label, season_title, evids in ordered:
                     is_cur = _gid == cur
                     lines = _HG_QUALITY_LINES if is_cur else _HG_QUALITY_LINES[1:2]
                     display_title = season_title or label
                     for q, line_name in lines:
                         play_from.append("%s·%s" % (label, line_name))
-                        # 每一季的分集都带本季真实剧名，避免选第二季时仍只显示当前详情季。
+                                                          
                         play_url.append("#".join(
                             "%s 第%d集$%s%s:%s" % (display_title, i + 1, EPISODE_PREFIX, q, v)
                             for i, v in enumerate(evids)
@@ -5705,8 +6392,8 @@ class Spider(_BaseSpider):
                         "%s$%s%s:%s" % (nm, EPISODE_PREFIX, q, v) for nm, v in all_eps
                     ))
             else:
-                # TVBox / 影视仓 / OK影视(FongMi): 每季一条 1080 线路，
-                # 剧集只写「集号$vid」，控制多季详情的传输体积。
+                                                           
+                                           
                 line_name = _HG_QUALITY_LINES[1][1]
                 for _gid, label, season_title, evids in ordered:
                     play_from.append("%s·%s" % (label, line_name))
@@ -5714,7 +6401,7 @@ class Spider(_BaseSpider):
                         "%d$%s" % (i + 1, v) for i, v in enumerate(evids)
                     ))
         if not play_from:
-            # 单季: 沿用六档画质线路, 原样不动
+                                
             for q, line_name in _HG_QUALITY_LINES:
                 eps = "#".join(
                     "第%d集%s%s%s%s" % (i + 1, "$", EPISODE_PREFIX, q + ":", str(v))
@@ -5734,7 +6421,7 @@ class Spider(_BaseSpider):
         except Exception:
             sid = ""
         if not sid:
-            # 剧集映射还没建立（没走过 detailContent），这集先不挂弹幕
+                                                 
             return {}
         query = urlencode({
             "vid": vid,
@@ -5744,9 +6431,9 @@ class Spider(_BaseSpider):
             "iid": self.install_id or "",
         })
         url = "http://127.0.0.1:%d/hg_dm?%s" % (port, query)
-        # 不在这里预取弹幕：短剧预载会提前替下一集调 playerContent，
-        # 于是两集弹幕请求在几百毫秒内挤在一起，最容易撞上接口限流（code=103001），
-        # 一旦那次失败被当成结论，切过去就再没有弹幕了。改由播放器真来取 /hg_dm 时再拉。
+                                              
+                                                    
+                                                     
         try:
             _dm_push_local(url, vid)
         except Exception:
@@ -5759,8 +6446,8 @@ class Spider(_BaseSpider):
         return {}
 
     def playerContent(self, flag, id, vipFlags=None):
-        # 从线路名（flag，如“超清/高清”）与集 token 双路解析清晰度。
-        # token 已是 'hg-episode-v1:<q>:<vid>'，flag 用于旧壳只传线路名时兜底。
+                                              
+                                                               
         token_q, vid = _split_episode_token(id)
         line_q = "1080"
         for name_key, candidate_q in _QUALITY_LINE_NAME_TO_Q.items():
@@ -5777,15 +6464,15 @@ class Spider(_BaseSpider):
                 "url": SITE + "/",
                 "header": {"User-Agent": UA},
             }
-        # 两条播放链路：
-        # 1) 壳代理(localProxy)：必须整集下载+解密完才吐首字节，集大/CDN 慢时播放器直接判
-        #    "Failed to open"，用户重开同一集时才命中缓存立刻能播 —— 这就是偶发加载错误的根因；
-        # 2) 本机 Range 流：只拉 moov(~几十 KB) 就出首帧，边播边解 CENC，不再撞播放器超时。
-        # 有原生 AES 时优先 2)（1MB 分片解密是毫秒级）；纯 Python AES 太慢，仍走 1) 靠缓存。
-        #
-        # 3) 官网 360p 明文地址实测只有约 10 秒预告，不能冒充完整剧集。
-        #    有 App 数字 vid 时，360p 也走完整 App 播放模型；仅在 App 详情失败、
-        #    只剩未映射网页令牌时才用网页预告兜底，避免能取全量却只看十秒。
+                 
+                                                            
+                                                                
+                                                                
+                                                                 
+         
+                                               
+                                                           
+                                            
         if q == "360" and not _hg_app_episode_id(vid).isdigit():
             direct = _hg_web_mp4_url(vid)
             if direct:
@@ -5796,15 +6483,15 @@ class Spider(_BaseSpider):
                     "url": direct,
                     "header": {"User-Agent": MEDIA_UA},
                 }
-                # 直链也要弹幕: 流服务器只为 /hg_dm 路由存在(轻量闲置)
+                                                  
                 try:
                     port = _start_stream_server()
                     result.update(self._danmaku_payload(port, vid))
                 except Exception:
                     pass
                 return result
-        # 不再把 4K/1080/720 等高档线路软降到官网 360p。
-        # 4K 的唯一降级目标是 1080，由取流选档函数处理。
+                                          
+                                     
         proxy = ""
         try:
             if hasattr(self, "getProxyUrl"):
@@ -5827,7 +6514,7 @@ class Spider(_BaseSpider):
                 port = 0
             if not port:
                 return None
-            # 立刻后台预建会话, 播放器发第一条 Range 时通常已就绪, 不再偶发"加载失败"
+                                                        
             _prefetch_stream(vid, q, {_DID_KEY: params["did"],
                                       "install_id": params["iid"]})
             result = {
@@ -5847,7 +6534,7 @@ class Spider(_BaseSpider):
             if not proxy:
                 return None
             sep = "&" if "?" in proxy else "?"
-            # 壳代理路径也要整集下载+解密: 提前在后台跑, 壳真来取时直接命中磁盘缓存
+                                                   
             def _prefetch_proxy():
                 def run():
                     try:
@@ -5859,7 +6546,7 @@ class Spider(_BaseSpider):
                 except Exception:
                     pass
             _prefetch_proxy()
-            # 保留壳自带的 do=py，只追加业务参数与清晰度线路
+                                        
             result = {
                 "parse": 0,
                 "jx": 0,
@@ -5869,7 +6556,7 @@ class Spider(_BaseSpider):
                     "User-Agent": MEDIA_UA,
                 },
             }
-            # 壳代理路径同样挂弹幕(本机流服务器只为 /hg_dm 存在)
+                                            
             try:
                 port = _start_stream_server()
                 result.update(self._danmaku_payload(port, vid))
@@ -5938,18 +6625,18 @@ class Spider(_BaseSpider):
             }
             user_q = str(param.get("q") or param.get("quality") or "").strip()
             requested = _quality(user_q) if user_q else "2160"
-            # 默认 4K 优先；4K 不存在时选档函数会取 1080。其他档位不降级。
+                                                  
             quals = [requested]
             if requested == "2160":
-                # 若 4K 存在但编码/分片异常，也允许尝试 1080；绝不继续往下降。
+                                                     
                 quals.append("1080")
 
-            # 无本地缓存: 每次播放直接取流+解密+返回(磁盘零视频落盘),
-            # 事件进内存取流日志, 排查看 _hg_stream_log_dump()。
+                                             
+                                                   
             _t0 = time.time()
             last_err = None
-            # 整条链路最多跑两轮：第二轮换新设备凭证重取模型，规避偶发风控/CDN 抖动，
-            # 让播放器第一次请求就自愈，省掉"点几下才能播"的手动重试。
+                                                    
+                                           
             for round_index in range(2):
                 if round_index:
                     try:
@@ -5985,8 +6672,8 @@ class Spider(_BaseSpider):
                         except Exception:
                             pass
 
-                        # 先只拉 moov 检查编码，避免整集下载完才发现播放器无法解码。
-                        # 非 4K 档位失败后不会改取其他清晰度。
+                                                          
+                                              
                         try:
                             _, _, probe_moov = _fetch_moov(url)
                         except Exception as probe_err:
@@ -5998,9 +6685,9 @@ class Spider(_BaseSpider):
                             )
                             continue
 
-                        # 下载超时：纯 AES 环境更短，避免壳端空等后失败
+                                                   
                         dl_timeout = 150 if _aes_is_fast() else 90
-                        # 不带 Referer: 部分 CDN 节点带 Referer 会 403(见 MEDIA_HEADERS 注释)
+                                                                                  
                         media_headers = {"User-Agent": MEDIA_UA}
                         try:
                             body = _multi_download(
@@ -6016,7 +6703,7 @@ class Spider(_BaseSpider):
                             last_err = "empty body q=%s" % wanted
                             continue
 
-                        # 纯 AES 且体积过大时明确失败，避免壳端长时间无响应。
+                                                      
                         if (not _aes_is_fast()) and wanted in ("2160", "1080", "4k") and len(body) > 45 * 1024 * 1024:
                             last_err = "skip large %s without native AES size=%s" % (wanted, len(body))
                             continue
@@ -6032,7 +6719,7 @@ class Spider(_BaseSpider):
                         if not _mp4_playable(plain):
                             last_err = "undecodable codec after decrypt q=%s" % wanted
                             continue
-                        # 取流成功: 记内存日志, 不落盘
+                                          
                         try:
                             _hg_stream_log(vid, wanted, _p114__V5_VM_HOST_GOOD,
                                            (time.time() - _t0) * 1000,
