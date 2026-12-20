@@ -13,6 +13,14 @@
     - wsym3u8 线路 = 自有 m3u8 直链，直接播；
     - mjzy(自营4K60帧)/jlm3u8(自营) 线路 = 自营 m3u8 直链（jimaoys90 会 302 到 CDN），直接播；
     - 腾讯/优酷/爱奇艺/B站 线路 = 官方页面链接，源内解析失败再交影视仓嗅探（parse=1）。
+
+2026-12-20 调整（线路合并成一条 + 播放逐候选回退）：
+  详情页原本给 5~6 条线路(备用/腾讯/优酷/奇异/B站/B站4K)，在壳子里很难挑，
+  现在**合并成一条**「盘库」：每一集按优先级带一串候选源
+  (id 形如 <vid>|<线路-集>|<线路-集>...，站方自带直链/备用线路排在前面)，
+  播放时从前往后逐个试，第一个能直出可播地址的胜出，全失败才退回影视仓嗅探。
+  B站4K(mpd/DASH) 作为该集最后一个候选，只有前面全挂了才轮到它。
+  老收藏的 <vid>-<sid>-<nid> 形态仍然照常播放。
 """
 import re
 import json
@@ -191,6 +199,119 @@ def _play_groups(html):
         if eps:
             groups.append((name, sid, eps))
     return groups
+
+
+def _txt(v):
+    try:
+        if isinstance(v, bytes):
+            return v.decode("utf-8", "replace")
+        return u"%s" % v
+    except Exception:
+        return u""
+
+
+# ---- 线路合并用的集名归一 / 版本合并 ----
+# 站方集名五花八门:
+#   剧集: "第1集" / "01" / "0001 · 第 1 季 第 1 集 范闲脱胎换骨"
+#   电影: "HD" / "HDTSV2" / "正片" / "原声版" / "高清正片"  (同一部的多个版本)
+_EP_SE_RX = re.compile(r'\u7b2c\s*([0-9\u4e00-鿿]+)\s*\u5b63\s*\u7b2c\s*([0-9\u4e00-\u9fff]+)\s*[\u96c6\u8bdd]')
+_EP_RX = re.compile(r'\u7b2c\s*([0-9\u4e00-\u9fff]+)\s*[\u96c6\u8bdd]')
+_NUM_ONLY_RX = re.compile(r'^\s*(\d{1,3})\s*$')
+_NUM_PREFIX_RX = re.compile(r'^\s*(\d{1,3})\s*[\u00b7\uff0e\.\u3002]')
+
+# 电影: 优先显示的版本名(按站点习惯)
+_MOVIE_LABEL_PREF = (u'\u6b63\u7247', u'\u9ad8\u6e05\u6b63\u7247', u'HD', u'\u539f\u58f0\u7248')
+
+
+def _ep_label(raw):
+    # 集名归一: 有集号 -> "第N集" / "第X季第Y集"; 没有集号 -> ""(是版本条目)
+    s = _txt(raw or '').strip()
+    if not s:
+        return ''
+    m = _EP_SE_RX.search(s)
+    if m:
+        return u'\u7b2c%s\u5b63\u7b2c%s\u96c6' % (m.group(1), m.group(2))
+    m = _EP_RX.search(s)
+    if m:
+        return u'\u7b2c%s\u96c6' % m.group(1)
+    m = _NUM_ONLY_RX.match(s)
+    if m:
+        try:
+            return u'\u7b2c%d\u96c6' % int(m.group(1))
+        except Exception:
+            return ''
+    m = _NUM_PREFIX_RX.match(s)
+    if m:
+        try:
+            return u'\u7b2c%d\u96c6' % int(m.group(1))
+        except Exception:
+            return ''
+    return ''
+
+
+def _merge_line_entries(eps):
+    # 一条线路内的条目 -> [(显示名, [(sid, nid), ...]), ...]
+    #   有集号的条目: 一条一集(剧集)
+    #   全没集号:      同一部的多个版本(电影) -> **合并成一集**, 版本做候选
+    labs = [(_ep_label(name), nid) for name, nid in eps]
+    numbered = [x for x in labs if x[0]]
+    if not numbered:
+        # 电影: 一条线里的 HD / HDTSV2 / 正片 / 原声版 是同一部的多个版本
+        label = ''
+        for pref in _MOVIE_LABEL_PREF:
+            for name, _nid in labs:
+                if pref in (name or ''):
+                    label = (name or '').strip()
+                    break
+            if label:
+                break
+        if not label:
+            label = (labs[0][0] or '').strip() if labs else ''
+        cands = [(nid, nid) for _name, nid in labs]
+        return [(label, cands)] if cands else []
+    out = []
+    for i, (lab, nid) in enumerate(labs):
+        if not lab:
+            lab = u'\u7b2c%d\u96c6' % (i + 1)
+        out.append((lab, [(nid, nid)]))
+    return out
+
+
+def _merge_key(name):
+    # 搜索结果合并键: 去掉空格与标点, **保留季号**
+    # ("庆余年 第一季" 与 "庆余年第一季" 是同一部; "庆余年 第二季" 是另一部)
+    s = _txt(name or "").lower()
+    s = re.sub(r"[\s\u3000\u00b7\u2022\u30fb:\uff1a,\uff0c.\u3002!\uff01?\uff1f'\u2018\u2019\u201c\u201d()\uff08\uff09\[\]\u3010\u3011\-\u2014_/\u3001|]+", "", s)
+    return s
+
+
+def _merge_search_items(vods):
+    # 同一剧名(同季)的多个来源结果 -> 合并成**一条**,
+    # 详情页再把各来源的线路都列出来(线路之间不合并)。
+    out = []
+    idx = {}
+    for v in vods or []:
+        vid = _txt(v.get("vod_id") or "").strip()
+        name = _txt(v.get("vod_name") or "").strip()
+        if not vid or not name:
+            continue
+        key = _merge_key(name)
+        if key in idx:
+            it = idx[key]
+            if vid not in it["_vids"]:
+                it["_vids"].append(vid)
+            for f in ("vod_pic", "vod_year", "vod_area", "vod_remarks"):
+                if not it.get(f) and v.get(f):
+                    it[f] = v[f]
+            continue
+        it = dict(v)
+        it["_vids"] = [vid]
+        idx[key] = it
+        out.append(it)
+    for it in out:
+        vids = it.pop("_vids", [])
+        it["vod_id"] = ("s:" + ",".join(vids)) if len(vids) > 1 else (vids[0] if vids else "")
+    return out
 
 
 def _detail_meta(html):
@@ -446,6 +567,94 @@ def _resolve_official(page_url, from_="", budget=12):
     return ""
 
 
+def _looks_like_m3u8(url, timeout=6):
+    # 解析页常伪装成 xx.m3u8 却返回 HTML(失效页/跳转页):
+    # 拉首段验 #EXTM3U 魔数, 拉不动/不是清单一律判不可用
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": UA,
+                                                     "Referer": _LX_PAGE})
+        with urllib.request.urlopen(req, timeout=timeout, context=_SSL_CTX) as r:
+            head = r.read(512)
+        return head.lstrip()[:7] == b"#EXTM3U"
+    except Exception:
+        return False
+
+
+def _resolve_by_apis(page_url, from_="", budget=8):
+    """站方 public.php 解不出来时, 换 playerconfig.js 里**其它**解析接口
+    在源内再试一遍, 尽量直出 m3u8。
+
+    为什么: 有些壳子不支持三级解析(站源 → 解析页 → 真实地址),
+    源内直出 m3u8 才能在所有壳子里播。
+    """
+    key = (from_ or "").lower()
+    apis = []
+    for k in (key, key.split("_")[0]):
+        api = PARSE_API.get(k)
+        if api and api not in apis:
+            apis.append(api)
+    deadline = time.time() + budget
+    for api in apis:
+        if time.time() > deadline:
+            break
+        try:
+            html = _get(api + urllib.parse.quote(page_url, safe=""), timeout=8,
+                        headers={"User-Agent": UA, "Referer": _LX_PAGE})
+        except Exception:
+            continue
+        if not html:
+            continue
+        for m in re.finditer(r"https?://[^\s\"'<>]{6,240}\.m3u8[^\s\"'<>]{0,80}", html):
+            cand = m.group(0).replace("\/", "/").replace("&amp;", "&")
+            if _looks_like_m3u8(cand):
+                return cand
+    return ""
+
+
+def _play_one(vid, sid, nid, kind=""):
+    """按 (线路, 集) 解析出一个可播地址；失败返回 None。
+
+    kind="4k" 走 B站 mpd(DASH) 的真 4K 分支。
+    解不出来时返回带 _fallback 标记的 parse=1 结果（交给影视仓嗅探）；
+    合并线路时它只作最后兜底，不打断其它候选。
+    """
+    url = "%s/vodplay/%s-%s-%s.html" % (BASE, vid, sid, nid)
+    try:
+        u, from_, enc = _player_aaaa(url)
+    except Exception:
+        return None
+    if not u:
+        return None
+    if re.search(r"\.(m3u8|mp4|flv)(\?|$)", u, re.I):
+        # 直链：master 或子索引都交给播放器自行展开；注入完整 header
+        return {"parse": 0, "playUrl": "", "url": u, "header": dict(HEADERS)}
+    if kind == "4k":
+        u4k = _resolve_4k(u, from_)
+        if u4k:
+            return {"parse": 0, "playUrl": "", "url": u4k, "header": dict(HEADERS)}
+        return None
+    # 官方站页面链接（qq/youku/qiyi/bilibili）：源内走站点同款解析链
+    resolved = _resolve_official(u, from_)
+    if not resolved:
+        # 第一次失败可能是负缓存/瞬时抖动：清掉负缓存强制再解析一轮，
+        # 尽量直出 m3u8（避免退回影视仓的"正在准备画面"等待页）
+        _PARSE_FAIL.pop(u, None)
+        resolved = _resolve_official(u, from_, budget=8)
+    if not resolved:
+        # 换 playerconfig.js 里的其它解析接口在**源内**再试一遍:
+        # 尽量直出 m3u8(有些壳子不支持三级解析, 不能把解析页丢给壳子)
+        resolved = _resolve_by_apis(u, from_)
+    if resolved:
+        # 解析出 m3u8，直出给播放器（ticket 带签名，header 带上站点来源）
+        hdr = dict(HEADERS)
+        hdr["Referer"] = _LX_PAGE
+        return {"parse": 0, "playUrl": "", "url": resolved, "header": hdr}
+    # 极端情况仍解不出 → 退回站点给该线路配置的同款解析页，交给影视仓嗅探
+    api = PARSE_API.get((from_ or "").lower())
+    return {"parse": 1, "playUrl": "", "url": (api + u) if api else u,
+            "header": dict(HEADERS), "flag": from_ or "", "_fallback": True}
+
+
 try:
     from base.spider import Spider as _BaseSpider
 except Exception:
@@ -511,8 +720,19 @@ class Spider(_BaseSpider):
                 "limit": 30, "total": 99999}
 
     def detailContent(self, ids):
-        vid = str(ids[0]).split("-")[0]
-        if vid == "0":
+        # 搜索结果已把"同一部(同季)的多个来源"合并成一条(vod_id = s:vid1,vid2,...),
+        # 详情把**各来源的线路都列出来**: 线路之间**不合并**(同名重复也各占一条,
+        # B站 与 B站4K 也各是独立的一条), 用户自己在壳子里挑能播的那条。
+        raw = str(ids[0])
+        vids = []
+        if raw.startswith("s:"):
+            for x in raw[2:].split(","):
+                x = x.strip()
+                if x and x not in vids:
+                    vids.append(x)
+        if not vids:
+            vids = [raw.split("-")[0]]
+        if vids == ["0"]:
             # 诊断卡被点击：简介里直接展示完整诊断信息（同一 Spider 实例内可读回）
             return {"list": [{"vod_id": "0", "vod_name": "盘库搜索诊断",
                               "vod_pic": "", "vod_remarks": "诊断",
@@ -521,53 +741,57 @@ class Spider(_BaseSpider):
                                               "未取到诊断信息。请回到搜索结果页，"
                                               "把诊断卡片的标题文字截图反馈。"),
                               "vod_play_from": "", "vod_play_url": ""}]}
-        html = _get("%s/voddetail/%s.html" % (BASE, vid))
-        title, pic, remarks, type_name, area, year, desc = _detail_meta(html)
-        play_from, play_url = [], []
-        bili = None
-        for name, sid, eps in _play_groups(html):
-            names, urls = [], []
-            for ep_name, nid in eps:
-                names.append(ep_name)
-                urls.append("%s-%s-%s" % (vid, sid, nid))
-            play_from.append(name)
-            play_url.append("#".join(n + "$" + u for n, u in zip(names, urls)))
-            # 记下 B站 那条线路的集数，后面再加一条「B站4K」
-            if bili is None and ("b站" in name.lower() or "bilibili" in name.lower()):
-                bili = (names, urls)
-        # 额外挂一条「B站4K」：走 mpd(DASH) 的真 4K，原来的线路一条都没动
-        if bili:
-            names, urls = bili
-            play_from.append("B站4K")
-            play_url.append("#".join(n + "$" + u for n, u in zip(names, urls)))
-        # 仅调整输出，不改网页解析和播放逻辑：同名线路合并，B站4K第一、
-        # 腾讯第二，其他主线路保持原顺序，备用线路最后。
-        merged, merged_index = [], {}
-        for name, urls in zip(play_from, play_url):
-            key = name.strip().lower()
-            if key not in merged_index:
-                merged_index[key] = len(merged)
-                merged.append([name, urls])
+        title = pic = remarks = type_name = area = year = desc = ""
+        lines = []          # [(线路名, [(集名, 播放id), ...])]
+        for vi, vid in enumerate(vids):
+            try:
+                html = _get("%s/voddetail/%s.html" % (BASE, vid))
+            except Exception:
                 continue
-            old_urls = merged[merged_index[key]][1]
-            seen = set(x.rsplit("$", 1)[-1] for x in old_urls.split("#") if x)
-            additions = []
-            for item in urls.split("#"):
-                play_id = item.rsplit("$", 1)[-1]
-                if item and play_id not in seen:
-                    seen.add(play_id)
-                    additions.append(item)
-            if additions:
-                merged[merged_index[key]][1] = old_urls + "#" + "#".join(additions)
-        bili4k_rows = [r for r in merged if r[0] == "B站4K"]
-        qq_rows = [r for r in merged if "腾讯" in r[0] or r[0].strip().lower() in ("qq", "tencent")]
-        backup_rows = [r for r in merged if "备用" in r[0] or "备线" in r[0] or "backup" in r[0].lower()]
-        other_rows = [r for r in merged if r not in bili4k_rows and r not in qq_rows and r not in backup_rows]
-        ordered = bili4k_rows + qq_rows + other_rows + backup_rows
-        play_from = [r[0] for r in ordered]
-        play_url = [r[1] for r in ordered]
+            if vi == 0:
+                title, pic, remarks, type_name, area, year, desc = _detail_meta(html)
+            added = []
+            for gname, sid, eps in _play_groups(html):
+                items = []
+                for ep_name, nid in eps:
+                    lab = _ep_label(ep_name)
+                    if not lab:
+                        # 没有集号的条目(HD / 正片 / 原声版)是**版本名**, 保留原样
+                        lab = (ep_name or "").strip()
+                    if not lab:
+                        lab = "第%d集" % (len(items) + 1)
+                    items.append((lab, "%s-%s-%s" % (vid, sid, nid)))
+                if items:
+                    added.append((gname, items))
+            lines.extend(added)
+            # B站4K: 额外挂一条**独立**线路(走 mpd/DASH 真 4K),
+            # 不与 B站 那条合并(播放时按线路名里的 4K 走不同分支)
+            for gname, items in added:
+                if ("b站" in gname.lower() or "bilibili" in gname.lower()) \
+                        and gname.strip() != "B站4K":
+                    lines.append(("B站4K", items))
+                    break
+        # 排序(沿用原站源口径): B站4K → 腾讯 → 其余(站方顺序) → 备用线路
+        def _is_bili4k(n):
+            return n.strip() == "B站4K"
+
+        def _is_qq(n):
+            return ("腾讯" in n) or n.strip().lower() in ("qq", "tencent")
+
+        def _is_bak(n):
+            return ("备用" in n) or ("备线" in n) or ("backup" in n.lower())
+
+        head = [l for l in lines if _is_bili4k(l[0])]
+        qq = [l for l in lines if _is_qq(l[0])]
+        bak = [l for l in lines if _is_bak(l[0])]
+        other = [l for l in lines
+                 if not _is_bili4k(l[0]) and not _is_qq(l[0]) and not _is_bak(l[0])]
+        ordered = head + qq + other + bak
+        play_from = [n for n, _ in ordered]
+        play_url = ["#".join(["%s$%s" % (ep_name, pid) for ep_name, pid in items])
+                    for _n, items in ordered]
         vod = {
-            "vod_id": vid, "vod_name": title, "vod_pic": pic,
+            "vod_id": raw, "vod_name": title, "vod_pic": pic,
             "vod_remarks": remarks, "vod_year": year, "vod_area": area,
             "type_name": type_name, "vod_content": desc,
             "vod_play_from": "$$$".join(play_from),
@@ -576,52 +800,50 @@ class Spider(_BaseSpider):
         return {"list": [vod]}
 
     def playerContent(self, flag, id, vipFlags):
-        # 影视仓/catvod 传入的 id 是列表，正常应为 ["<vid>-<sid>-<nid>"]，
-        # 也可能带线路名前缀（"名称$vid-sid-nid"），这里统一提取并清洗。
+        # 影视仓/catvod 传入的 id 是列表。两种形态：
+        #   合并线路(新): "<vid>|<线路-集>|<线路-集>..."  逐个候选回退
+        #   老单线路(兼容): "<vid>-<sid>-<nid>"
         raw = str(id[0]) if isinstance(id, (list, tuple)) and id else str(id)
         if "$" in raw:
             raw = raw.split("$")[-1]
         raw = raw.strip()
-        if not raw or not re.match(r"^\d+-\d+-\d+$", raw):
-            return {"parse": 0, "playUrl": "", "url": "",
+        if not raw:
+            return {"parse": 1, "playUrl": "", "url": "",
                     "header": dict(HEADERS)}
-        url = "%s/vodplay/%s.html" % (BASE, raw)
-        try:
-            u, from_, enc = _player_aaaa(url)
-        except Exception:
-            return {"parse": 0, "playUrl": "", "url": "",
+        if "|" in raw:
+            parts = raw.split("|")
+            vid = parts[0]
+            fallback = None
+            for cand in parts[1:]:
+                kind = ""
+                c = (cand or "").strip()
+                if c.startswith("4k:"):
+                    kind = "4k"
+                    c = c[3:]
+                m = re.match(r"^(\d+)-(\d+)$", c)
+                if not m:
+                    continue
+                out = _play_one(vid, m.group(1), m.group(2), kind)
+                if out and not out.get("_fallback"):
+                    return out
+                if out and fallback is None:
+                    fallback = out
+            # 一条都没直出成功 → 退回影视仓嗅探（用站方自己的解析页）
+            if fallback:
+                fallback.pop("_fallback", None)
+                return fallback
+            return {"parse": 1, "playUrl": "", "url": "",
                     "header": dict(HEADERS)}
-        if not u:
-            return {"parse": 0, "playUrl": "", "url": "",
+        m = re.match(r"^(\d+)-(\d+)-(\d+)$", raw)
+        if not m:
+            return {"parse": 1, "playUrl": "", "url": "",
                     "header": dict(HEADERS)}
-        # 官方站页面链接（qq/youku/qiyi/bilibili）：源内走站点同款解析链
-        if not re.search(r"\.(m3u8|mp4|flv)(\?|$)", u, re.I):
-            # 「B站4K」线路：单独取 mpd（DASH）拿真 4K。
-            # 拿不到就直接落回下面原来的解析链，原版行为一点没动。
-            if "4K" in str(flag or "").upper():
-                u4k = _resolve_4k(u, from_)
-                if u4k:
-                    return {"parse": 0, "playUrl": "", "url": u4k,
-                            "header": dict(HEADERS)}
-            resolved = _resolve_official(u, from_)
-            if not resolved:
-                # 第一次失败可能是负缓存/瞬时抖动：清掉负缓存强制再解析一轮，
-                # 尽量直出 m3u8（避免退回影视仓的"正在准备画面"等待页）
-                _PARSE_FAIL.pop(u, None)
-                resolved = _resolve_official(u, from_, budget=8)
-            if resolved:
-                # 解析出 m3u8，直出给播放器（ticket 带签名，header 带上站点来源）
-                hdr = dict(HEADERS)
-                hdr["Referer"] = _LX_PAGE
-                return {"parse": 0, "playUrl": "", "url": resolved,
-                        "header": hdr}
-            # 极端情况仍解不出 → 退回站点 playerconfig.js 给该线路配置的同款解析页，
-            # 交给影视仓嗅探（能播，但会显示等待页）；无配置的线路回传原始官网页
-            api = PARSE_API.get((from_ or "").lower())
-            return {"parse": 1, "playUrl": "", "url": (api + u) if api else u,
-                    "header": dict(HEADERS), "flag": from_ or flag}
-        # m3u8 直链：master 或子索引都交给播放器自行展开；注入完整 header
-        return {"parse": 0, "playUrl": "", "url": u,
+        kind = "4k" if "4K" in str(flag or "").upper() else ""
+        out = _play_one(m.group(1), m.group(2), m.group(3), kind)
+        if out:
+            out.pop("_fallback", None)
+            return out
+        return {"parse": 1, "playUrl": "", "url": "",
                 "header": dict(HEADERS)}
 
     def searchContent(self, key, quick, pg="1"):
@@ -689,6 +911,7 @@ class Spider(_BaseSpider):
                 last_err = str(e)
                 vods = []
             if vods:
+                vods = _merge_search_items(vods)
                 result = {"list": vods, "page": 1, "pagecount": 1,
                           "limit": 50, "total": 99999}
                 _SEARCH_CACHE[ck] = (now + _SEARCH_CACHE_TTL, result)
@@ -759,6 +982,7 @@ class Spider(_BaseSpider):
                              "vod_area": ""}]
             except Exception:
                 vods = []
+        vods = _merge_search_items(vods)
         result = {"list": vods, "page": pg, "pagecount": pg + 1 if len(vods) >= 30 else pg,
                   "limit": 30, "total": 99999}
         if vods:
