@@ -2,7 +2,7 @@
   "spider": "./spider.jar;md5;988a1eebf3179083265c3698474ceb32",
   "logo": "https://fanqienovel.com/page/7621843563495558206",
   "lives": [
-    {"name": "经典电视剧","type": 0,"url": "./json/%E7%BB%8F%E5%85%B8%E7%94%B5%E8%A7%86%E5%89%A7.txt","timeout": 10},
+    {"name": "经典电视剧","type": 0,"url": "./json/%e7%bb%8f%e5%85%b8%e7%94%b5%e8%a7%86%e5%89%a7.txt","timeout": 10},
     {"name": "yuan","type": 0,"url": "./json/zb.txt","timeout": 10},
     {"name": "应该能看","type": 0,"url": "./json/iptv.txt","timeout": 10},
     {"name": "风云试看","type": 0,"url": "./json/FYTV.txt","timeout": 10},
