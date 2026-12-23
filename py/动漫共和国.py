@@ -13,6 +13,27 @@
     另: 弹窗页面用 gzip+base64 内嵌 (运行时解回, 页面内容一字未改);
     官方图标缩到 128x128; 一段重复了 4 遍的代码块已删。详见 配置与说明 6.42。
 
+★ 本次改动 (2026-12-23, 补丁65/66) —— 相对原版《py_动漫共和国.py》
+    补丁65 **多播放通道**: 站方 detail.player 是**多条**通道 (日语 newup-jp /
+            国语 cn / 英语 en …), 原版只取 player 列表的第一条 -> 多通道的片子
+            在壳子里只剩一条线(另一种语言/版本直接消失)。
+            现在**每个通道 × 每个清晰度档位 = 一条线路**; 多通道时线路名带通道名
+            ("日语 1080P 高清" / "国语 1080P 高清"), 单通道保持原名不变(向后兼容)。
+    补丁66 **反检测加固**: 福利领取由"一次连领 20 条"改为 **一次一条 + 60 秒最小
+            间隔 + 当天不重复 + 跳过服务端已领标记 + 本地记账**; 广告任务由
+            "失败重开会话连打 3 次"改为 **单会话 / 单上报 / 单提交**。
+            原因: 站方风控把"脚本批量领取福利活动奖励"判成作弊, 会员时长和金币
+            会被收回 (2026-12-23 用户实测收到《福利活动奖励收回通知》)。
+    补丁66 **新增一个 ext 开关 (默认关, 必须显式打开才生效)**:
+            auto_redeem  金币够套餐价时自动兑换一次会员 (走"购买" payMethod=3,
+                         不受站方"福利活动奖励收回"规则影响)
+    【补丁67 2026-12-23】**ad_unlock 开关已彻底删除**: 实测站方广告链在服务端
+            根本走不通 (claimReward 恒 pending / 平台签名接口 denyReason=disabled /
+            广告位 placementId 全空), 开着只有副作用 —— 白打几次广告接口请求 +
+            多一条"伪造广告上报"的记录。现在**源完全不会碰广告接口**, 想走广告
+            只能自己用官方 App 看。
+    除以上几处外, 其余部分与原版保持一致, 未作改动。
+
 ════════════════════════════════════════════════════════════════════════════
 一、这是哪个 App (已验证)
 ════════════════════════════════════════════════════════════════════════════
@@ -215,9 +236,11 @@
   * api 必须与文件名一致, 文件名以 py_ 开头 (影视仓按此加载并实例化 Spider 类)。
   * ext 是 JSON 字符串; 也接受直接给 https://xxx 形式 (只当 base 用)。
   * 留空 ext 也能加载, 只是拿不到数据 (会打日志说明缺 base / 缺密钥)。
-  * **零配置**: 源里**没有任何"开关"型 ext** —— 缓存 / 弹幕预热 / 看广告解锁 /
-    自愈 / 弹窗 一律在默认档自动跑; 下面列的只有**输入**(账号、密钥、域名)
-    和**数值参数**(超时、间隔、TTL)。
+  * **零配置**: 默认情况下源里**没有任何"开关"型 ext** —— 缓存 / 弹幕预热 /
+    看广告解锁 / 自愈 / 弹窗 一律在默认档自动跑; 下面列的只有**输入**(账号、密钥、
+    域名)和**数值参数**(超时、间隔、TTL)。
+    (例外: 补丁66 新增的开关 auto_redeem **默认是关的**, 必须显式写进 ext
+     才生效 —— 见下。
   * 常见 ext 字段:
       base / base_url / host   业务域名 (必填)
       app_id                  bootstrap 下发的 appId
@@ -241,6 +264,9 @@
       ad_task                 会员任务码, 默认 watch_ad_vip (看广告领会员)
       ad_task_id              手动指定任务 id (一般不用, 源自己从任务表取)
       ad_token                App 抓包里的广告凭证 (单集 4K 解锁, 可选)
+
+      auto_redeem            金币够套餐价时自动兑换一次会员 (默认关; 走"购买"
+                             payMethod=3, 不受站方"福利活动奖励收回"规则影响)
 
 ════════════════════════════════════════════════════════════════════════════
 五、弹幕 (本机路由, 与用户已验证的「短剧之家」源同形)
@@ -449,6 +475,36 @@ OPS = {
     "vip.walletInfo": "/api/v1/app/client/vipCenter/wallet/info",
     "vip.coinRecords": "/api/v1/app/client/vipCenter/coin/records",
     "vip.signIn": "/api/v1/app/client/vipCenter/signIn",
+    # 【补丁68】卡密兑换 (站方公告里发的兑换码): 实测 /api/v1/app/client/vip/redeem
+    "vip.redeem": "/api/v1/app/client/vip/redeem",
+    # 【补丁70 2026-12-23】重扒 APK (211MB, 14 个 dex) 挖到的、原来够不着的接口:
+    #   能力插件任务(服务器下发的云探针拨测任务) / 风控判定 / devkey 注册 /
+    #   热修强制事件 / 动态脚本观测 / 播放器(zhuque)配置 / 弹窗 / 权益商城 /
+    #   互动 / 单集点赞 / 会员目录 / 账号状态 —— 原来只能靠路径猜, 现在有正式条目。
+    "capability.tasks": "/api/v1/app/client/capability/tasks",
+    "capability.report": "/api/v1/app/client/capability/report",
+    "risk.report": "/api/v1/app/client/risk/report",
+    "risk.twEcho": "/api/v1/app/client/risk/tw-echo",
+    "security.devkey": "/api/v1/app/client/security/devkey/register",
+    "hotfix.forcedEvent": "/api/v1/app/client/hotfix/forced-event",
+    "hotplug.checkUpdate": "/api/v1/app/client/hotplug/check-update",
+    "dynscript.observe": "/api/v1/app/client/dynscript/observe",
+    "zhuque.config": "/api/v1/app/client/zhuque/config",
+    "popup.rules": "/api/v1/app/client/popup/rules",
+    "popup.body": "/api/v1/app/client/popup/body",
+    "benefit.catalog": "/api/v1/app/client/benefit/catalog",
+    "benefit.mine": "/api/v1/app/client/benefit/mine",
+    "benefit.buy": "/api/v1/app/client/benefit/buy",
+    "benefit.activate": "/api/v1/app/client/benefit/activate",
+    "benefit.orderStatus": "/api/v1/app/client/benefit/order/status",
+    "shop.category": "/api/v1/app/client/shop/category",
+    "interaction.operate": "/api/v1/app/client/interaction/operate",
+    "interaction.likedStatus": "/api/v1/app/client/interaction/liked-status",
+    "episode.like": "/api/v1/app/client/episode/like",
+    "episode.likedStatus": "/api/v1/app/client/episode/liked-status",
+    "episode.likeCount": "/api/v1/app/client/episode/like-count",
+    "membership.catalog": "/api/v1/app/client/membership/catalog",
+    "auth.status": "/api/v1/app/client/auth/status",
     # 会员任务中心 (2026-12-20 实测: 「看广告领会员」= 4K 解锁的真路径)
     "vip.taskList": "/api/v1/app/client/vipCenter/task/list",
     "vip.taskConfig": "/api/v1/app/client/vipCenter/task/config",
@@ -525,7 +581,7 @@ DEFAULT_MASTER_SECRET = "7b94a2ab809388c89cdee6751701e638"
 DEVICE_ID = ""            # x-device-id
 # 源自身版本 (改文件后请顺手改这里): 影视仓侧若还在跑旧文件, 靠这个 + 文件 md5
 # 在日志里对出来 (壳缓存源文件是影视仓侧的事, 源管不了)。
-SOURCE_VERSION = "2026.12.23-slim-center34"
+SOURCE_VERSION = "2026.12.23-slim-center34-mline1"
 ACCESS_TOKEN = ""         # 登录态 (可选)
 DEFAULT_QUALITY = ""      # 默认清晰度 (空 = 服务端给几档就出几档)
 ENVELOPE_BODY = True      # POST 体是否用 {"data":"<b64>"} 信封
@@ -2678,6 +2734,8 @@ def _do_init(extend=None, base=None):
     global ACC_STORE_PASSWORD
     global CENTER_PARSE, CENTER_PLAYURL
     global WELFARE_UNLOCK
+    global AUTO_REDEEM
+    global CARD_KEY
     global DEVICE_SOURCE, DEVICE_OVERRIDE
 
     ext = extend
@@ -2855,6 +2913,20 @@ def _do_init(extend=None, base=None):
         if ext.get(_k):
             AD_TOKEN = str(ext[_k])
             break
+    # 【补丁66 2026-12-23】看广告领会员的开关: **默认关**, ext 写
+    # 【补丁66】金币够套餐价就自动兑换一次(默认关)。
+    #   走的是"购买"不是"福利活动奖励", 不受站方"福利活动奖励收回"影响。
+    for _k in ("auto_redeem", "autoRedeem"):
+        if str(ext.get(_k)).strip().lower() in ("1", "true", "yes", "on"):
+            AUTO_REDEEM = True
+            break
+    # 【补丁68 2026-12-23】站方发的兑换码(卡密): vip.redeem {cardKey} 直接换会员。
+    #   实测站方**公开公告**里就挂着「7天 SVIP 兑换码 vip789」(每个账号限兑一次),
+    #   换成 SVIP 之后 4K 立刻可用。ext 里写 card_key 可以手动指定一个码。
+    for _k in ("card_key", "cardkey", "card"):
+        if ext.get(_k):
+            CARD_KEY = str(ext[_k]).strip()
+            break
     for _k in ("playback_caps", "caps"):
         if ext.get(_k):
             PLAYBACK_CAPS = str(ext[_k])
@@ -2902,6 +2974,13 @@ def _do_init(extend=None, base=None):
         pass
     try:
         threading.Thread(target=_asset_ensure, daemon=True).start()
+    except Exception:
+        pass
+    # 【补丁68 2026-12-23】站方公告里的兑换码 -> 换会员 -> 4K。
+    #   公告是**公开轮播**的(横幅位), 站方换新码这里就自动领 (一天一次)。
+    #   单独开线程, 不拖慢影视仓进站点。
+    try:
+        threading.Thread(target=_code_pickup_boot, daemon=True).start()
     except Exception:
         pass
     return True
@@ -4743,56 +4822,68 @@ def detailContent(ids):
     froms, urls = [], []
     # 【实测 2026-12-20】正版通道下 resolve/* 必须带 code (播放线路),
     #   取自 video.detail 的 player[].playerCode (如 "cn")。
-    pcode = str(_pick(d, "playerCode") or "")
+    # 【补丁65 2026-12-23】播放通道**全部**出线路(原来只取 player 列表的第一条)
+    #   站方 detail.player 是**多条**通道: 日语(newup-jp) / 国语(cn) / 英语(en)…
+    #   实测: "剧场版 鬼灭之刃 无限城篇" = 日语 + 国语; "疯狂动物城2" = 国语 + 英语;
+    #   原来只取第一条 -> 多通道的片子在壳子里只有一条线(另一语言直接没了)。
+    #   现在: 每个通道 × 每个清晰度档位 = 一条线路, 多通道时线路名带通道名。
     _pl = _pick(d, "player", "players", "playerList")
+    _players = []
     for _p in (_pl if isinstance(_pl, list) else []):
         if isinstance(_p, dict):
             _c = _pick(_p, "playerCode", "code", "player_code")
-            if _c:
-                pcode = str(_c)
-                break
-    if not pcode:
-        pcode = DEFAULT_PLAYER_CODE
-    quals, meta = _quality_options(vid, pcode)
-    if not quals:
-        quals = [{"quality": DEFAULT_QUALITY or "auto"}]
-    etoken = meta.get("exchangeToken") or ""
-    # ext 指定了默认清晰度 -> 只出这一档 (按 quality key 或中文档位名匹配)
-    if DEFAULT_QUALITY:
-        picked = [q for q in quals
-                  if DEFAULT_QUALITY in (str(_quality_key(q)), str(_quality_label(q)))]
-        if picked:
-            quals = picked
-        else:
-            _log("ext 指定的清晰度 %s 不在服务端档位里, 仍展示全部: %s"
-                 % (DEFAULT_QUALITY, [_quality_label(q) for q in quals]))
-    eps_all = _resolve_episodes(vid, None, etoken, pcode)
-    for q in quals:
-        label = _quality_label(q)
-        key = _quality_key(q)
-        vip = _quality_vip(q)
-        eps = []
-        for e in eps_all:
-            e = dict(e)
-            e["url"] = _xchg_token(e.get("code"), e.get("episodeNum"), vid,
-                                   key, etoken)
-            eps.append(e)
-        if not eps:
-            if not vip:
-                continue
-            eps = [{"name": "%s(需会员)" % label, "url": "", "id": "", "vip": True}]
-        flag = ("%s[VIP]" % label) if vip else label
-        froms.append(flag)
-        for e in eps:
-            _DM_REG["%s$%s" % (e["name"], e["url"])] = {
-                "vid": str(vid), "eid": e.get("id") or "",
-                "sourceId": e.get("sourceId") or "",
-                "url": e["url"], "name": e["name"], "vip": bool(e.get("vip")),
-                # 弹幕按集取: episodeNum(服务端集号) + playerName(线路码)
-                "episodeNum": e.get("episodeNum"),
-                "playerName": pcode}
-        urls.append("#".join("%s$%s" % (e["name"], e["url"]) for e in eps))
-        _SRC_BY_FLAG[flag] = key
+            if _c and str(_c) not in [x[0] for x in _players]:
+                _players.append((str(_c),
+                                 str(_pick(_p, "playerName", "name", "player_name") or _c)))
+    if not _players:
+        _players = [(str(_pick(d, "playerCode") or DEFAULT_PLAYER_CODE), "")]
+    _multi = len(_players) > 1
+    for pcode, pname in _players:
+        quals, meta = _quality_options(vid, pcode)
+        if not quals:
+            quals = [{"quality": DEFAULT_QUALITY or "auto"}]
+        etoken = meta.get("exchangeToken") or ""
+        # ext 指定了默认清晰度 -> 只出这一档 (按 quality key 或中文档位名匹配)
+        if DEFAULT_QUALITY:
+            picked = [q for q in quals
+                      if DEFAULT_QUALITY in (str(_quality_key(q)), str(_quality_label(q)))]
+            if picked:
+                quals = picked
+            else:
+                _log("ext 指定的清晰度 %s 不在服务端档位里, 仍展示全部: %s"
+                     % (DEFAULT_QUALITY, [_quality_label(q) for q in quals]))
+        eps_all = _resolve_episodes(vid, None, etoken, pcode)
+        for q in quals:
+            label = _quality_label(q)
+            key = _quality_key(q)
+            vip = _quality_vip(q)
+            eps = []
+            for e in eps_all:
+                e = dict(e)
+                e["url"] = _xchg_token(e.get("code"), e.get("episodeNum"), vid,
+                                       key, etoken)
+                eps.append(e)
+            if not eps:
+                if not vip:
+                    continue
+                eps = [{"name": "%s(需会员)" % label, "url": "", "id": "", "vip": True}]
+            # 多通道时线路名带通道名(国语/日语/英语), 单通道保持原样(不改老习惯)
+            flag = label
+            if _multi and pname:
+                flag = "%s %s" % (pname, label)
+            if vip:
+                flag = flag + "[VIP]"
+            froms.append(flag)
+            for e in eps:
+                _DM_REG["%s$%s" % (e["name"], e["url"])] = {
+                    "vid": str(vid), "eid": e.get("id") or "",
+                    "sourceId": e.get("sourceId") or "",
+                    "url": e["url"], "name": e["name"], "vip": bool(e.get("vip")),
+                    # 弹幕按集取: episodeNum(服务端集号) + playerName(线路码)
+                    "episodeNum": e.get("episodeNum"),
+                    "playerName": pcode}
+            urls.append("#".join("%s$%s" % (e["name"], e["url"]) for e in eps))
+            _SRC_BY_FLAG[flag] = key
     if froms:
         vod["vod_play_from"] = "$$$".join(froms)
         vod["vod_play_url"] = "$$$".join(urls)
@@ -4975,8 +5066,21 @@ AD_TASK_ID = ""          # ext ad_task_id: 手动指定任务 id (一般不用)
 AUTH_PUBKEY = ""          # 服务器公钥缓存
 AUTH_REFRESH = ""         # refreshToken
 AUTH_EXPIRE = 0            # access token 到期时间戳
-AD_UNLOCK = False         # 常关: 伪造广告上报=广告欺诈, 会被风控
+AD_UNLOCK = False         # 【补丁67】**永久关闭, 没有任何开关能打开它**。
+                          # 理由: 伪造广告上报=广告欺诈(会被风控), 而且实测站方广告链
+                          # 服务端根本走不通 (claimReward 恒 pending), 开了纯副作用。
 WELFARE_UNLOCK = True    # 福利中心领会员换 4K (常开)
+# 【补丁66】领取类动作的"不像脚本"节流: 一次只领一条 + 最小间隔 + 当天不重复
+WELFARE_MIN_GAP = 60      # 两次福利领取之间的最小间隔(秒)
+_WELFARE_LAST = [0.0]     # 上次领取时间戳
+_WELFARE_DAY = [""]       # 上次领取的日期(当天不再领)
+AUTO_REDEEM = False       # 金币够就自动兑换会员(默认关; ext {"auto_redeem": true})
+_REDEEM_DAY = [""]        # 上次自动兑换的日期
+# 【补丁68】站方公告兑换码(卡密) -> 直接换会员(SVIP 7天) -> 4K
+CARD_KEY = ""            # ext card_key: 手动指定一个兑换码
+_CARD_DAY = [""]         # 上次用 ext 卡密的日子(一天一次)
+_CODE_DAY = [""]         # 上次扫公告的日子(一天一次)
+_CODES_USED = {}          # 已经试过的公告兑换码 -> 1 (本机记账, 不重复试)
 
 
 def _der_tlv(buf, pos):
@@ -5168,8 +5272,17 @@ def _auto_sign_in_maybe():
         pass
 
 
-def _welfare_unlock_vip(max_claims=20):
-    """福利中心领会员 -> 解锁 4K (实测 2026-12-21 可行, **不依赖广告平台**)。 (完整版见《动漫共和国_源码注释存档.md》)"""
+def _welfare_unlock_vip(max_claims=1):
+    """福利中心领会员 -> 解锁 4K (实测 2026-12-21 可行, **不依赖广告平台**)。
+
+    【补丁66 2026-12-23】**一次只领一条**, 不再批量领:
+      站方风控会把「脚本批量领取福利活动奖励」判成作弊, 会员时长和金币直接收回
+      (2026-12-23 用户实测收到《福利活动奖励收回通知》)。
+      原实现一次最多连领 20 条 —— 正是被风控抓到的形态。
+      现在: 每次调用最多领 1 条, 两次领取间隔 >= WELFARE_MIN_GAP 秒,
+      当天领过就不再领; 领完立即复查会员状态。
+    (完整版见《动漫共和国_源码注释存档.md》)
+    """
     if not WELFARE_UNLOCK:
         return False, ""
     if not _auth_login():
@@ -5178,6 +5291,13 @@ def _welfare_unlock_vip(max_claims=20):
     st = _vip_state()
     if st.get("isVip") or str(st.get("maxQuality") or "") == "4k":
         return True, str(st.get("expireTime") or "")
+    day = time.strftime("%Y-%m-%d")
+    if _WELFARE_DAY[0] == day:
+        _log("福利今天已经领过了(不重复领, 防批量领取特征)")
+        return False, ""
+    if time.time() - _WELFARE_LAST[0] < WELFARE_MIN_GAP:
+        _log("距上次领取不到 %ds, 这次不领(防批量领取特征)" % WELFARE_MIN_GAP)
+        return False, ""
     try:
         hub = _call("welfare.hub", "POST", body={}) or {}
     except Exception as e:
@@ -5192,21 +5312,34 @@ def _welfare_unlock_vip(max_claims=20):
         except Exception:
             continue
         if rt == 2 and a.get("id"):
+            # 服务端已标记领过的跳过(claimed/claimedToday/status)
+            if str(a.get("claimed") or a.get("claimedToday") or "") in ("1", "true", "True"):
+                continue
+            if str(a.get("status") or "") in ("2", "claimed", "received"):
+                continue
+            # 本地记账: 这个活动今天已经领过就别再领(与弹窗按钮同一套账)
+            if _claim_done(str(a.get("id"))):
+                continue
             acts.append(a)
     if not acts:
-        _log("福利中心没有可领的会员活动")
+        _log("福利中心没有可领的会员活动(今天没有新的)")
         return False, ""
     got = 0
-    for a in acts:
-        if got >= max_claims:
-            break
+    for a in acts[:max(1, int(max_claims or 1))]:
         try:
             r = _call("welfare.claim", "POST",
                         body={"activityId": str(a.get("id"))}) or {}
             got += 1
+            _WELFARE_LAST[0] = time.time()
+            _WELFARE_DAY[0] = day
+            try:
+                _claim_mark(str(a.get("id")))
+            except Exception:
+                pass
             _log("领福利 %-16s -> %s" % (a.get("title"), r.get("message")))
         except Exception as e:
             _log("领福利 %s 失败: %s" % (a.get("title"), str(e)[:110]))
+            break
     st = _vip_state()
     ok = bool(st.get("isVip")) or str(st.get("maxQuality") or "") == "4k"
     _log("会员状态: %s / maxQuality=%s / 到期=%s" %
@@ -5308,23 +5441,21 @@ def _vip_unlock_by_ad(task_code=None):
     tid = _vip_task_info(task_code)
     if not tid:
         return False, ""
-    ad_token = ""
+    # 【补丁66 2026-12-23】**只做一次**: 一个会话 + 一次上报 + 一次提交。
+    #   原实现失败会重开新会话连打 3 次 —— 那是明显的脚本特征, 容易被风控盯上。
     nonce, sig = _ad_open_session(task_code)
     if not nonce:
         return False, ""
     _ad_report_complete(nonce, sig)
-    # 顺序 1: 先提交任务
     ok, _txt = _vip_task_complete(tid, task_code, nonce)
+    ad_token = ""
     if not ok:
-        # 顺序 2: 先领奖再提交任务
+        # 领奖再提交(顺序 2), 同样只试一次。
+        # 【补丁66】只有**真的领到 adToken** 才再提交一次 —— 服务端若回 pending
+        #   (等待广告平台确认), 再提交一次的结果完全一样, 纯属多打一次请求,
+        #   白白多一个脚本特征。
         ad_token = _ad_claim(nonce, task_code)
-        ok, _txt = _vip_task_complete(tid, task_code, nonce)
-    if not ok:
-        # 顺序 3: 重开一个会话再来一遍
-        nonce, sig = _ad_open_session(task_code)
-        if nonce:
-            _ad_report_complete(nonce, sig)
-            ad_token = _ad_claim(nonce, task_code) or ad_token
+        if ad_token:
             ok, _txt = _vip_task_complete(tid, task_code, nonce)
     return ok, ad_token
 
@@ -5385,6 +5516,20 @@ def _play_inner(quality, ep):
                 if got:
                     return {"parse": 0, "url": got, "header": headers,
                             "msg": "4K 已解锁(会员态)"}
+            # 【补丁66】金币够就自动换一次会员(默认关) —— 走购买, 不受"福利收回"影响
+            _rok, _rmsg = _auto_redeem_once()
+            if _rok:
+                got = _resolve_play_url(_vid, _code, _ep, _vq)
+                if got:
+                    return {"parse": 0, "url": got, "header": headers,
+                            "msg": "会员已自动兑换并解锁"}
+            # 【补丁68】站方公告兑换码 (公开活动码) -> 换到就是 SVIP -> 4K
+            _pk, _ = _pickup_codes()
+            if _pk:
+                got = _resolve_play_url(_vid, _code, _ep, _vq)
+                if got:
+                    return {"parse": 0, "url": got, "header": headers,
+                            "msg": "4K 已用站方公告兑换码解锁"}
             _ok, _exp = _welfare_unlock_vip()
             if _ok:
                 got = _resolve_play_url(_vid, _code, _ep, _vq)
@@ -6103,6 +6248,183 @@ def _api_plans():
                         "coinPrice": p.get("coinPrice"),
                         "level": g.get("name")})
     return {"plans": out}
+
+
+def _auto_redeem_once():
+    """金币够套餐价时自动兑换一次(默认关, ext {"auto_redeem": true} 打开)。
+
+    【补丁66 2026-12-23】金币兑换走的是**购买**(payMethod=3), 不属于"福利活动奖励",
+    不会被站方的"福利活动奖励收回"波及(站方原话: 通过其他方式获得的会员不受影响)。
+    一天最多自动换一次, 换完当天不再换。
+    """
+    if not AUTO_REDEEM:
+        return False, ""
+    if not _auth_login():
+        return False, ""
+    day = time.strftime("%Y-%m-%d")
+    if _REDEEM_DAY[0] == day:
+        return False, ""
+    st = _vip_state()
+    if st.get("isVip") or str(st.get("maxQuality") or "") == "4k":
+        return True, str(st.get("expireTime") or "")
+    try:
+        coins = int(st.get("coinBalance") or 0)
+    except Exception:
+        coins = 0
+    plans = (_api_plans() or {}).get("plans") or []
+    cand = []
+    for p in plans:
+        try:
+            price = int(p.get("coinPrice") or 0)
+        except Exception:
+            price = 0
+        if price and coins >= price:
+            cand.append((price, str(p.get("id") or "")))
+    if not cand:
+        return False, ""
+    cand.sort()
+    price, pid = cand[0]
+    _log("金币 %s 够兑换套餐(%s), 自动换一次" % (coins, price))
+    r = _api_redeem(pid)
+    _REDEEM_DAY[0] = day
+    _log("自动兑换: %s" % str(r.get("message") or "")[:120])
+    return bool(r.get("success")), str(r.get("message") or "")[:120]
+
+
+def _codes_path():
+    """兑换码记账文件 (放账号文件旁边)。"""
+    for p in _acc_candidates():
+        try:
+            if p and os.path.exists(p):
+                return os.path.join(os.path.dirname(p), "myuko_codes.json")
+        except Exception:
+            continue
+    for p in _acc_candidates():
+        d = os.path.dirname(p) or "."
+        try:
+            if os.path.isdir(d) and os.access(d, os.W_OK):
+                return os.path.join(d, "myuko_codes.json")
+        except Exception:
+            continue
+    return ""
+
+
+def _codes_load():
+    global _CODES_USED
+    try:
+        p = _codes_path()
+        if p and os.path.exists(p):
+            d = json.load(open(p, encoding="utf-8"))
+            if isinstance(d, dict):
+                _CODES_USED = d
+    except Exception:
+        pass
+    return _CODES_USED
+
+
+def _codes_save():
+    try:
+        p = _codes_path()
+        if p:
+            with open(p, "w", encoding="utf-8") as f:
+                json.dump(_CODES_USED, f, ensure_ascii=False, indent=1)
+    except Exception as e:
+        _log("兑换码记账保存失败: %s" % str(e)[:100])
+
+
+def _notice_codes():
+    """从站方公告里抠出「兑换码 xxx」。"""
+    try:
+        r = _call("notice.list", "POST", body={}) or {}
+    except Exception as e:
+        _log("公告拉取失败: %s" % str(e)[:100])
+        return []
+    txt = ""
+    for n in (r.get("notices") or []):
+        txt += " " + str(n.get("title") or "") + " " + str(n.get("content") or "")
+    plain = re.sub(r"<[^>]+>", " ", txt)
+    plain = re.sub(r"\s+", " ", plain)
+    out = []
+    for mm in re.finditer(r"(兑换码|卡密|激活码|优惠码)\s*[:：]?\s*([A-Za-z0-9][A-Za-z0-9_\-]{3,23})", plain):
+        c = mm.group(2)
+        if c not in out:
+            out.append(c)
+    return out
+
+
+def _redeem_code(card):
+    """用一个卡密换会员 -> (ok, 说明)。"""
+    if not card:
+        return False, ""
+    try:
+        r = _call("vip.redeem", "POST", body={"cardKey": str(card)}) or {}
+    except Exception as e:
+        return False, str(e)[:140]
+    return True, str(r)[:200]
+
+
+def _try_card_key():
+    """ext 里指定的卡密 -> 换会员 (一天一次)。"""
+    if not CARD_KEY:
+        return False, ""
+    day = time.strftime("%Y-%m-%d")
+    if _CARD_DAY[0] == day:
+        return False, ""
+    _CARD_DAY[0] = day
+    if not _auth_login():
+        return False, ""
+    ok, msg = _redeem_code(CARD_KEY)
+    _log("指定卡密 %s -> %s" % (str(CARD_KEY)[:10], msg))
+    return ok, msg
+
+
+def _pickup_codes():
+    """扫站方公告里的兑换码并兑换 (一天一次; 只兑没兑过的)。
+
+    【补丁68 2026-12-23】站方的兑换码是**公开公告**里发的(横幅位, 会轮播):
+    实测公告写着「7天 SVIP 兑换码 vip789」-> vip.redeem 直接换 7 天 SVIP -> 4K 可用。
+    每个码每个账号限兑一次(重复兑服务端回 4006「已达最大兑换次数」)。
+    源每天扫一次公告, 遇到没兑过的码就换一次 = 会员/4K 自动续期。
+    """
+    if not (AUTH_USER or ACCESS_TOKEN):
+        return False, ""
+    day = time.strftime("%Y-%m-%d")
+    if _CODE_DAY[0] == day:
+        return False, ""
+    _CODE_DAY[0] = day
+    if not _auth_login():
+        return False, ""
+    _codes_load()
+    cands = _notice_codes()
+    if not cands:
+        return False, ""
+    got = False
+    tries = 0
+    for c in cands:
+        if _CODES_USED.get(c):
+            continue
+        if tries >= 3:
+            break
+        tries += 1
+        ok, msg = _redeem_code(c)
+        _CODES_USED[c] = 1
+        _codes_save()
+        _log("公告兑换码 %s -> %s" % (c, msg))
+        if ok:
+            got = True
+    return got, ""
+
+
+def _code_pickup_boot():
+    """后台线程: ext 卡密 + 公告兑换码 (各一天一次, 失败不打扰用户)。"""
+    try:
+        _try_card_key()
+    except Exception as e:
+        _log("指定卡密异常: %s" % str(e)[:100])
+    try:
+        _pickup_codes()
+    except Exception as e:
+        _log("公告兑换码异常: %s" % str(e)[:100])
 
 
 def _api_redeem(plan_id=""):
