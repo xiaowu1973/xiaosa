@@ -149,11 +149,11 @@
       "api": "csp_Duboku"
     },    
     {
-      "key": "瓜子影视",
+      "key": "瓜子视频",
       "name": "瓜子",
       "type": 3,
-      "api": "csp_Gz360"
-    },
+      "api": "https://pan.szfx.top/down.php/f910cf8311be392364c9ce55508282de.py"
+    },    
     {
       "key": "1905电影网",
       "name": "1905",
@@ -479,14 +479,6 @@
       "quickSearch": 1
     },
     {
-      "key": "淘片资源",
-      "name": "淘片",
-      "type": 0,
-      "api": "https://taopianapi.com/cjapi/mc10/vod/xml.html",
-      "searchable": 1,
-      "quickSearch": 1
-    },
-    {
       "key": "猫眼资源",
       "name": "猫眼",
       "type": 1,
@@ -593,6 +585,13 @@
       "type": 3,
       "searchable": 1
     },
+    {
+      "key": "采集集合",
+      "name": "采集+",
+      "type": 4,
+      "api": "http://zhangqun1818.serv00.net/cj/cjjh.php",
+      "ext": "0"
+    },	  
     {
       "key": "PTT影院",
       "name": "PTT",
