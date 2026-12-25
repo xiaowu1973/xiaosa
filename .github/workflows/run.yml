@@ -34,19 +34,106 @@ jobs:
         working-directory: tools
         run: |
           set -e
-          python3 tvbox.py https://9877.kstore.space/sun.json xs.json dec
-          # tvbox.py 解密失败时也是退出码 0，必须自己检查产物
-          if [ ! -s xs.json ]; then
-            echo "::error::解密失败，xs.json 没有生成"
-            exit 1
+          SUN_URL="https://9877.kstore.space/sun.json"
+          ok=0
+          for i in 1 2 3; do
+            echo "::group::下载并解密 sun.json（第 $i/3 次）"
+            rm -f sun.enc xs.json
+            # tvbox.py 自己的 urlopen 只等 30 秒且不重试；从 GitHub runner 访问该源偶尔会超时。
+            # 这里用 curl 下载（UA 必须是 okhttp，否则源返回 403），再交给 tvbox.py 解密本地文件。
+            if curl -fsS -L --compressed --connect-timeout 20 --max-time 90 \
+                 -A "okhttp/3.12.0" -o sun.enc -w "HTTP %{http_code}, %{time_total}s\n" "$SUN_URL" \
+               && [ -s sun.enc ]; then
+              if python3 tvbox.py sun.enc xs.json dec && [ -s xs.json ]; then
+                ok=1
+                echo "::endgroup::"
+                break
+              fi
+            fi
+            echo "::endgroup::"
+            echo "第 $i 次失败，10 秒后重试..."
+            sleep 10
+          done
+
+          if [ "$ok" = 1 ]; then
+            python3 build_local.py xs.json output
+            mkdir -p ../xiaosa
+            cp -a output/. ../xiaosa/
+            python3 copy_xbpq.py ./output/api.json
+            mkdir -p ../jar
+            cp -a ./output/spider.jar ../jar/spider.jar
+            rm -rf output xs.json sun.enc
+          else
+            echo "::warning::sun.json 直连 3 次均失败，改用 qist/tvbox 在 GitHub 上的最新构建产物"
+            python3 - <<'PY'
+          import hashlib, json, os, re, urllib.parse, urllib.request
+          from pathlib import Path
+
+          # GitHub 上 qist/tvbox 每天用同一条 sun.json 构建并提交 xiaosa/api.json。
+          # 直连源超时时用它兜底；raw.githubusercontent.com 对 Actions 基本总是可达。
+          BASE = "https://raw.githubusercontent.com/qist/tvbox/master/"
+          UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+          ROOT = Path.cwd().parent
+          XS = ROOT / "xiaosa"
+
+          def fetch(path):
+              url = BASE + urllib.parse.quote(path)
+              req = urllib.request.Request(url, headers={"User-Agent": UA})
+              with urllib.request.urlopen(req, timeout=60) as r:
+                  return r.read()
+
+          print("下载镜像 xiaosa/api.json ...")
+          api_bytes = fetch("xiaosa/api.json")
+          api = json.loads(api_bytes.decode("utf-8"))
+
+          paths = []
+          def collect(o):
+              if isinstance(o, str):
+                  for m in re.findall(r'(?:\.\.?/)[^\s"&?$]+', o):
+                      if m not in paths:
+                          paths.append(m)
+              elif isinstance(o, dict):
+                  for v in o.values():
+                      collect(v)
+              elif isinstance(o, list):
+                  for v in o:
+                      collect(v)
+          collect(api)
+
+          spider = api.get("spider", "")
+          sm = re.search(r";md5;([0-9a-fA-F]{32})", spider)
+          if not sm:
+              raise SystemExit("镜像 api.json 里没有 spider md5")
+          jar = fetch("xiaosa/spider.jar")
+          got = hashlib.md5(jar).hexdigest()
+          if got.lower() != sm.group(1).lower():
+              raise SystemExit(f"镜像 spider.jar md5 不匹配: {got} != {sm.group(1)}")
+
+          # 先在内存里拿到全部文件并校验，最后再统一写，避免失败时留下半套文件
+          files = {XS / "api.json": api_bytes, XS / "spider.jar": jar, ROOT / "jar" / "spider.jar": jar}
+          for p in paths:
+              if p.startswith("./spider.jar") or p.startswith("../spider.jar"):
+                  continue
+              if "红果" in p or "hongguo" in p.lower():
+                  continue
+              rel = os.path.normpath(p[2:] if p.startswith("./") else p[3:])
+              if rel.startswith("..") or os.path.isabs(rel):
+                  continue
+              try:
+                  data = fetch("xiaosa/" + rel.replace(os.sep, "/"))
+              except Exception as e:
+                  raise SystemExit(f"镜像缺少 {rel}: {e}")
+              files[XS / rel] = data
+              files[ROOT / rel] = data
+              print("  ✓", rel)
+
+          for dst, data in files.items():
+              dst.parent.mkdir(parents=True, exist_ok=True)
+              dst.write_bytes(data)
+          print(f"✓ 已使用 qist/tvbox 镜像产物，sites={len(api.get('sites', []))}")
+          PY
+            rm -rf output xs.json sun.enc
           fi
-          python3 build_local.py xs.json output
-          mkdir -p ../xiaosa
-          cp -a output/. ../xiaosa/
-          python3 copy_xbpq.py ./output/api.json
-          mkdir -p ../jar
-          cp -a ./output/spider.jar ../jar/spider.jar
-          rm -rf output xs.json
 
       - name: Upload artifacts
         # 上一步失败时也要把已经生成的东西传上去
