@@ -611,7 +611,13 @@
         "type": "rect",
         "ratio": 1.618
       }
-    },        	  
+    },
+{
+  "key": "my_collect",
+  "name": "采集合集",
+  "type": 4,
+  "api": "https://yeban-api.lxi.be/klhj.php"
+},	  
     {
       "key": "采集集合",
       "name": "采集+",
