@@ -68,6 +68,12 @@
       "api": "https://gh-proxy.org/https://github.com/xiaowu1973/xiaosa/blob/main/py/西瓜视频.py"
     },
     {
+      "key": "Emby",
+      "name": "Emby",
+      "type": 3,
+      "api": "https://meow.668yun.top/api/s/l43GNls2iZsvr6em51X5xr66DTRrhdZJ/Emby4K.py"
+    },    
+    {
       "key": "看客视频",
       "name": "看客",
       "type": 3,
