@@ -245,7 +245,15 @@
       "name": "剧踪",
       "type": 3,
       "api": "https://clun.top/py/juzong.py"
-    },    
+    },
+{
+  "key": "parrot",
+  "name": "屁屁影院",
+  "type": 3,
+  "api": "https://yeban-api.lxi.be/parrot.py",
+  "searchable": 1,
+  "quickSearch": 1
+},	  
     {
       "key":"影探",
       "name":"影探",
@@ -594,30 +602,7 @@
         "n": "哔哩合集",
         "cookie": "http://127.0.0.1:9978/file/TVBox/bili_cookie.txt"
       }
-    },    
-    {
-      "key": "哔哩哔哩听书",
-      "name": "听书",
-      "type": 3,
-      "api": "csp_Bili",
-      "searchable": 0,
-      "quickSearch": 0,
-      "changeable": 0,
-      "ext": {
-        "n": "哔哩听书",
-        "cookie": "http://127.0.0.1:9978/file/TVBox/bili_cookie.txt"
-      },
-      "style": {
-        "type": "rect",
-        "ratio": 1.618
-      }
-    },
-{
-  "key": "剧踪",
-  "name": "剧踪",
-  "type": 4,
-  "api": "https://yeban-api.lxi.be/juzong.php"
-},	  
+    },    	  
 {
   "key": "my_collect",
   "name": "采集合集",
