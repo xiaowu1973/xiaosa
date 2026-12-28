@@ -613,6 +613,12 @@
       }
     },
 {
+  "key": "剧踪",
+  "name": "剧踪",
+  "type": 4,
+  "api": "https://yeban-api.lxi.be/juzong.php"
+},	  
+{
   "key": "my_collect",
   "name": "采集合集",
   "type": 4,
