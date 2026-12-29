@@ -1015,19 +1015,22 @@ class LocalStreamProxy:
 			try:handler.send_response(500);handler.send_header('Content-Length','0');handler.end_headers()
 			except Exception:pass
 class Spider(Spider):
-	name='短剧搜';host='https://duanjuso.online';site_ip='154.94.234.183';BROWSER_UA='Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36'
-	def __init__(self):self._quark=QuarkDrive();self._baidu=BaiduDrive();self._cover_map=None
+	name='短剧搜';host='https://duanjuso.online';site_ip='154.94.234.183';BROWSER_UA='Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36'
+	def __init__(self):
+		self._quark=QuarkDrive();self._baidu=BaiduDrive();self._cover_map=None;self._http=requests.Session();self._cid='c%x-%s'%(int(time.time()*1000),os.urandom(5).hex());self._http.cookies.set('cid',self._cid,domain='duanjuso.online',path='/')
 	def _get(self,path):
-		hdr={'User-Agent':self.BROWSER_UA,'Referer':self.host+'/'}
-		for(url,hd,ver)in((self.host+path,hdr,True),(self.host+path,hdr,False)):
+		uas=[self.BROWSER_UA,'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36']
+		for ua in uas:
+			hdr={'User-Agent':ua,'Referer':self.host+'/'}
+			for(url,hd,ver)in((self.host+path,hdr,True),(self.host+path,hdr,False)):
+				try:
+					r=self._http.get(url,headers=hd,timeout=8,verify=ver)
+					if r.status_code==200:return r.json()
+				except Exception:pass
 			try:
-				r=requests.get(url,headers=hd,timeout=8,verify=ver)
+				h2=dict(hdr);h2['Host']='duanjuso.online';h2['Cookie']='cid='+self._cid;r=self._http.get('https://'+self.site_ip+path,headers=h2,timeout=8,verify=False)
 				if r.status_code==200:return r.json()
 			except Exception:pass
-		try:
-			h2=dict(hdr);h2['Host']='duanjuso.online';r=requests.get('https://'+self.site_ip+path,headers=h2,timeout=8,verify=False)
-			if r.status_code==200:return r.json()
-		except Exception:pass
 		return{}
 	@staticmethod
 	def _b64e(obj):return base64.urlsafe_b64encode(json.dumps(obj,ensure_ascii=False,separators=(',',':')).encode('utf-8')).decode('utf-8')
