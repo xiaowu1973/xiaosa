@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# B影视 Spider v3.2.1 【极简官方弹幕版】
+# B影视 Spider v3.2.2 【极简官方弹幕版】
 #   弹幕 = 哔哩官方 x/v1/dm/list.so?oid=cid，走壳本机代理(127.0.0.1:9978/proxy?do=py) 中转。
 #   必须中转的原因：list.so 返回裸 deflate 流(无Content-Encoding头)，播放器直连=乱码。
 #   极简 = 无自起服务/无缓存/无预热，仅 localProxy 里解压转发，体积 +2KB。
@@ -32,7 +32,7 @@ API = "https://api.bilibili.com"
 UA = "Xiaomi18ProMax"
 
 _DEFAULT_COOKIE = (
-    'SESSDATA=83991add%2C1813842814%2C36df2%2Ac1CjCynp4EIbEPqLX2nliBgWtfS4FOxc3AZ3y9aoPz08rVQ5Osv4nLRVz4qlYb96CRq7YSVnRlUmlsZ3NpdnZFZF92cWkyLXFBM2lUZVpCaFJEWWNzQUU3Q2dGM3FQMjcwRnoxZzhKLUNHQjdPNDRBUGhoN0NxUnBRcXpFSnJWakExakFwSE4yVWxnIIEC;'
+    'SESSDATA=37a9520b%2C1814102574%2C108b5%2Ac1CjDcLQRRRMRjZ-oIwnDcu-T_mjtGJrLiZUG_UxegVbca0HC7oJBC0R512zpryVt3ZfoSVkdfeXpQYkFUVGxycXcxcGU4U0h5d2dqT3NNT09vR3ZnTkN1YjVNVGQ5aGxFRThRWXY4MWc0b2VIUGttR0IyUkNwZVpmQ0huZHlfY21CakhNSnRMeWNnIIEC;'
 )
 
 
@@ -174,7 +174,7 @@ class _Http:
 
 class Spider:
     name = "B影视"
-    version = "3.2.1"
+    version = "3.2.2"
     host = API
     # ---- 画质开关（添加项，基底原无）----
     FNVAL_VISION = 143312    # ★大视界开关：8192(智能修复)+131072(大视界) → 下发 122 4K·AI修复轨
@@ -485,7 +485,10 @@ class Spider:
         if not cid or cid == "0":
             return ""
         q = urllib.parse.urlencode({"do": "py", "n": "danmuBili", "cid": cid, "t": "30"})
-        return [{"name": "哔哩弹幕", "url": "http://127.0.0.1:9978/proxy?" + q}]
+        # ★ 必须是**字符串**：壳(PlayerContent.danmaku) 是 String 字段，
+        #   返回数组([{"name":...,"url":...}]) 会让整个 playerContent 反序列化失败
+        #   -> 表现就是「原来能播的全放不了」。地址仍走壳本机代理的 danmuBili 路由。
+        return "http://127.0.0.1:9978/proxy?" + q
 
     def _dm_cid_from_page(self, url):
         """http分支(解析线路)：从播放页URL反查cid"""
