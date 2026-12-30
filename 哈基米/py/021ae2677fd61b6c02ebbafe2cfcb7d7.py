@@ -1,17 +1,19 @@
 # -*- coding: utf-8 -*-
-"""追忆影视 (NOX/com.recall.app) 影视仓/TVBox py 源 - 2026-12-23.4 精简版·弹幕协议修正
+"""追忆影视 (NOX/com.recall.app) 影视仓/TVBox py 源 - 2026-12-30 精简版
 
-TVBox 配置 ext: "file:///.../py_zhuiyi.py|{"name":"账号","password":"密码"}
+TVBox 配置 ext: "file:///.../py_zhuiyi.py|{"name":"账号","password":"密码"}"
 
-弹幕默认 2000 条(约 153KB); ext 加 "danmaku_limit":N 可调(0=不取)。
-内置账号为明文口令, 自用勿公开转发; 详见同目录《追忆影视_影视仓配置与排错.md》/《追忆影视_逆向进展报告.md》。
+内置账号为明文口令, 自用勿公开转发。
 
+2026-12-30 精简: 去掉弹幕整块 / 开发自测 / 已失效的 api.json 引导镜像 / 手写 inflate / 无用路由表。
+2026-12-30 手机端加固: init 不阻塞(账号初始化转后台线程)、账号落盘到 Android 应用目录、
+会话密钥复用(免重做 RSA 握手)、localProxy 标准返回、首页 25s 总时限+缓存兜底、
+搜索"诊断"出诊断条目(库可用性/base/登录态/最近错误/日志路径)。
 """
 import string
 import math
 import base64, binascii, hashlib, hmac, json, os, random, re, sys, threading, time, uuid
 import urllib.parse
-import http.server
 import html as _html
 
 try:
@@ -252,41 +254,6 @@ def evp_bytes_to_key(password, salt, keylen=32, ivlen=16, md="md5"):
 def pbkdf2_key_iv(password, salt, iterations=1000, keylen=32, ivlen=16, md="sha1"):
     dk = hashlib.pbkdf2_hmac(md, password, salt, iterations, keylen + ivlen)
     return dk[:keylen], dk[keylen:keylen + ivlen]
-def openssl_decrypt(blob_b64, password):
-    raw = b64d(blob_b64)
-    if not raw.startswith(b"Salted__"):
-        return None
-    salt, ct = raw[8:16], raw[16:]
-    pw = password.encode("utf-8") if isinstance(password, str) else password
-    tries = []
-    for md in ("md5", "sha256"):
-        tries.append(evp_bytes_to_key(pw, salt, 32, 16, md))
-        tries.append(evp_bytes_to_key(pw, b"", 32, 16, md))
-    for md in ("sha1", "sha256"):
-        for it in (1, 1000, 10000):
-            tries.append(pbkdf2_key_iv(pw, salt, it, 32, 16, md))
-            tries.append(pbkdf2_key_iv(pw, b"key_salt", it, 32, 16, md))
-    for key, iv in tries:
-        try:
-            pt = _aes_cbc_decrypt(key, iv, ct)
-        except Exception:
-            continue
-        if pt and _looks_like_plain(pt):
-            return pt
-    return None
-def _aes_cbc_decrypt(key, iv, ct):
-    w, nr = _expand_key(key)
-    prev = iv
-    out = bytearray()
-    for i in range(0, len(ct), 16):
-        blk = ct[i:i + 16]
-        ks = _aes_encrypt_block(blk, w, nr)
-        out += bytes(a ^ b for a, b in zip(prev, ks))
-        prev = blk
-    pad = out[-1]
-    if 1 <= pad <= 16 and bytes(out[-pad:]) == bytes([pad]) * pad:
-        out = out[:-pad]
-    return bytes(out)
 def _looks_like_plain(pt):
     if len(pt) < 8:
         return False
@@ -296,56 +263,15 @@ def _looks_like_plain(pt):
         return False
     t = t.strip()
     return t.startswith("{") and t.endswith("}") or t.startswith("[") and t.endswith("]")
-CONFIG_MIRRORS = [
-
-    "https://recally.oss-cn-chengdu.aliyuncs.com/nox/api.json",
-    "https://zy-1253811961.cos.ap-chengdu.myqcloud.com/nox/api.json",
-    "https://auroray.cd.bcebos.com/nox/api.json",
-]
 
 RESOURCE_BASE = "http://110.42.52.180:6688/app"
 
-CONFIG_PASSWORD_CANDIDATES = [
-    os.environ.get("NOX_CONFIG_PASSWORD", ""),
-    "nox", "NOX", "com.recall.app", "recall", "1253811961", "zy-1253811961",
-    "api.json", "nox/api.json", "key_salt", "Salted__", "U2FsdGVkX1",
-    "NOX CINEMA TICKET", "recally", "5.8.0",
-    "EB:19:FD:A7:8F:67:99:CD:6C:F0:6F:A4:72:3F:7A:C7:E9:2E:95:79:6F:5B:60:EA:CD:D8:05:CF:3E:06:D9:71",
-    "EB19FDA78F6799CD6CF06FA4723F7AC7E92E95796F5B60EACDD805CF3E06D971",
-]
 
 RELAY_BASE = "http://110.42.52.180:8167"
 AES_KEY = ""
 HMAC_KEY = ""
 
-API_ENDPOINTS = [
-    "/api/ad-placements", "/api/ad-provider-config", "/api/app/share_text_config",
-    "/api/app/theme-config", "/api/auth/logout", "/api/auth/refresh",
-    "/api/auth/register", "/api/auth/tv/qrcode/cancel", "/api/auth/tv/qrcode/confirm",
-    "/api/auth/tv/qrcode/scan", "/api/captcha/rotate", "/api/captcha/rotate/init",
-    "/api/captcha/rotate/verify-search", "/api/danmaku/send", "/api/feature-permissions",
-    "/api/feedback/submit", "/api/guest/config", "/api/image-headers",
-    "/api/live-rooms/", "/api/navigations/1", "/api/notifications",
-    "/api/notifications/read-all", "/api/player-config", "/api/playlist/square",
-    "/api/recommend/for-you", "/api/renren/homepage", "/api/search/suggest",
-    "/api/sync/favorites", "/api/sync/favorites/clear", "/api/sync/favorites/item",
-    "/api/sync/preferences", "/api/sync/watch_history", "/api/sync/watch_history/clear",
-    "/api/sync/watch_history/item", "/api/sync/watch_statistics",
-    "/api/sync/watch_statistics/increment", "/api/user/avatar",
-    "/api/user/default-avatars", "/api/user/feedback/history",
-    "/api/user/invite-stats", "/api/user/notifications",
-    "/api/user/notifications/read-all", "/api/user/notifications/unread-count",
-    "/api/user/password", "/api/user/profile", "/api/user/reset-password/reset",
-    "/api/user/reset-password/verify-questions", "/api/user/security/get-questions",
-    "/api/user/security/set-questions", "/api/videos/parse-url",
-    "/api/vip/reward/check", "/api/vv/callback",
-]
 
-PROBE_PATHS = ("/api/guest/config", "/api/navigations/1", "/api/player-config",
-               "/api/feature-permissions")
-BASE_CANDIDATES = [
-
-]
 
 def _http_get(url, timeout=15):
     try:
@@ -361,105 +287,6 @@ def _http_get(url, timeout=15):
                 return resp.read().decode("utf-8", "replace")
     except Exception:
         pass
-    return None
-def load_config(verbose=False):
-    global RELAY_BASE, AES_KEY, HMAC_KEY
-    for url in CONFIG_MIRRORS:
-        text = _http_get(url)
-        if not text:
-            continue
-        text = text.strip()
-        for pwd in CONFIG_PASSWORD_CANDIDATES:
-            if not pwd:
-                continue
-            pt = openssl_decrypt(text, pwd)
-            if not pt:
-                continue
-            try:
-                cfg = json.loads(pt.decode("utf-8"))
-            except Exception:
-                continue
-            bases = (cfg.get("base_urls") or cfg.get("baseUrl") or cfg.get("base_url")
-                     or cfg.get("api_base") or [])
-            if isinstance(bases, str):
-                bases = [bases]
-            if bases:
-                RELAY_BASE = bases[0].rstrip("/")
-            AES_KEY = cfg.get("aes_key") or cfg.get("aesKey") or AES_KEY
-            HMAC_KEY = cfg.get("hmac_key") or cfg.get("hmacKey") or HMAC_KEY
-            if verbose:
-                print("[NOX] config ok:", RELAY_BASE, "aes?", bool(AES_KEY))
-            return cfg
-    return None
-def probe_base(base, timeout=8):
-    if requests is None:
-        return False
-    for p in PROBE_PATHS:
-        try:
-            r = _SESSION.get(base.rstrip("/") + p, timeout=timeout)
-        except Exception:
-            continue
-        if r.status_code in (200, 401, 403):
-            body = r.text[:400]
-            if r.status_code == 200 and (body.startswith("{") or body.startswith("[")):
-                return True
-            if any(k in body for k in ("base_url", "aes_key", "challenge", "code", "msg")):
-                return True
-    return False
-def _fetch_challenge(base):
-    for p in ("/api/captcha/rotate/init", "/api/captcha/rotate"):
-        t = _http_get(base + p)
-        if not t:
-            continue
-        try:
-            j = json.loads(t)
-        except Exception:
-            continue
-        for k in ("challenge", "id"):
-            if j.get(k):
-                return str(j[k])
-        d = j.get("data")
-        if isinstance(d, dict):
-            for k in ("challenge", "id"):
-                if d.get(k):
-                    return str(d[k])
-    return None
-def discover_base(verbose=False, extra=None):
-    global RELAY_BASE, AES_KEY, HMAC_KEY
-    cands = [c for c in (list(BASE_CANDIDATES) + list(extra or [])) if c]
-    for b in cands:
-        b = b.strip().rstrip("/")
-        if not b:
-            continue
-        if not probe_base(b):
-            if verbose:
-                print("[NOX] probe fail:", b)
-            continue
-        cl = NoXClient(base=b)
-        cfg = None
-        try:
-            cfg = cl.handshake()
-        except Exception:
-            ch = _fetch_challenge(b)
-            if ch:
-                try:
-                    cr = hmac.new(cl.device_id.encode(), ch.encode(), hashlib.sha256).hexdigest()
-                    cfg = cl.handshake(challenge=ch, challenge_response=cr)
-                except Exception:
-                    cfg = None
-        if not cfg:
-            if verbose:
-                print("[NOX] base fail:", b)
-            continue
-        RELAY_BASE = b
-        AES_KEY = cfg.get("aes_key") or cl.aes_key or AES_KEY
-        HMAC_KEY = cfg.get("hmac_key") or cl.hmac_key or HMAC_KEY
-        CLIENT.base = b
-        CLIENT.aes_key = AES_KEY
-        CLIENT.hmac_key = HMAC_KEY
-        if verbose:
-            print("[NOX] base ok:", b, "aes?", bool(AES_KEY))
-        return cfg
     return None
 CHALLENGE_RESPONSE_MODE = os.environ.get("NOX_CR_MODE", "native")
 
@@ -492,28 +319,6 @@ def make_challenge_response(temp_key, temp_key_b64, challenge, device_id,
         return hmac.new(bytes.fromhex(APP_SIGNATURE.replace(":", "").lower()),
                         ch, hashlib.sha256).hexdigest()
     raise ValueError("unknown challenge_response mode: %s" % mode)
-def selftest(base=None, verbose=True):
-    b = (base or RELAY_BASE).rstrip("/")
-    out = {}
-    cl = NoXClient(base=b)
-    try:
-        code, body = cl._get("/api/health")
-        out["health"] = (code, body[:120])
-    except Exception as e:
-        out["health"] = ("err", str(e))
-    ch = cl.fetch_challenge()
-    out["challenge"] = ch
-    try:
-        cfg = cl.handshake(challenge=ch)
-        out["handshake"] = ("ok", cfg)
-    except Exception as e:
-        out["handshake"] = ("fail", str(e))
-    if verbose:
-        print("[NOX] base      :", b)
-        print("[NOX] health    :", out["health"])
-        print("[NOX] challenge :", ch)
-        print("[NOX] handshake :", out["handshake"])
-    return out
 class NoXClient(object):
     def __init__(self, base=None, device_id=None):
         self.base = (base or RELAY_BASE or "").rstrip("/")
@@ -531,7 +336,7 @@ class NoXClient(object):
         if wait > 0:
             time.sleep(wait)
         self._last_req = time.time()
-    def _http(self, method, url, data=None, headers=None, timeout=20):
+    def _http(self, method, url, data=None, headers=None, timeout=12):
         h = dict(headers or {})
         h.setdefault("User-Agent", NOX_UA)
         h.setdefault("Accept", "*/*")
@@ -585,7 +390,7 @@ class NoXClient(object):
             h["Authorization"] = "Bearer " + ACCESS_TOKEN
         return h
     def fetch_challenge(self):
-        code, body = self._get("/api/captcha/rotate/init")
+        code, body = self._get("/api/captcha/rotate/init", timeout=10)
         if code != 200:
             return None
         try:
@@ -596,7 +401,7 @@ class NoXClient(object):
         if isinstance(d, dict):
             return d.get("id") or d.get("challenge")
         return None
-    def _get(self, path, timeout=15):
+    def _get(self, path, timeout=12):
         url = self.base + path
         try:
             return self._http("GET", url, None, self._app_headers(), timeout)
@@ -642,9 +447,29 @@ class NoXClient(object):
         self.expires_at = cfg.get("expires_at") or 0
         AES_KEY = self.aes_key
         HMAC_KEY = self.hmac_key
+        try:
+            _save_session()
+        except Exception:
+            pass
         return cfg
     BUSINESS_MODE = os.environ.get("NOX_CALL_MODE", "sync_push")
+    def _send(self, payload, path):
+        env = build_envelope(self.aes_key, self.hmac_key, payload)
+        body_bytes = json.dumps({"bundle": env["c"]},
+                                separators=(",", ":")).encode("utf-8")
+        h = self._app_headers()
+        h.update(self._req_headers(env))
+        if self.BUSINESS_MODE == "direct":
+            return self._post(path, body_bytes, h)
+        return self._post("/api/sync/push", body_bytes, h)
     def call(self, method, path, query=None, body=None, headers=None):
+        if not self.aes_key:
+            # 先尝试复用上次握手得到的会话密钥：TVBox 每次进站都可能重建爬虫对象，
+            # 纯 Python 的 RSA-OAEP + AES-GCM 握手在手机上很慢，能复用就别重做。
+            try:
+                _restore_session()
+            except Exception:
+                pass
         if not self.aes_key:
             self.handshake()
         inner_headers = headers or {
@@ -656,15 +481,7 @@ class NoXClient(object):
         payload = {"method": method.upper(), "path": path,
                    "query": query or "", "headers": inner_headers,
                    "body": body or ""}
-        env = build_envelope(self.aes_key, self.hmac_key, payload)
-        body_bytes = json.dumps({"bundle": env["c"]},
-                                separators=(",", ":")).encode("utf-8")
-        h = self._app_headers()
-        h.update(self._req_headers(env))
-        if self.BUSINESS_MODE == "direct":
-            code, resp = self._post(path, body_bytes, h)
-        else:
-            code, resp = self._post("/api/sync/push", body_bytes, h)
+        code, resp = self._send(payload, path)
         for _wait in (5, 15, 30):
             if code == 200:
                 break
@@ -672,15 +489,7 @@ class NoXClient(object):
                 break
             # 4003/429 = 服务端限流, 退避后重试, 避免直接抛错把线路判死
             time.sleep(_wait)
-            env = build_envelope(self.aes_key, self.hmac_key, payload)
-            body_bytes = json.dumps({"bundle": env["c"]},
-                                    separators=(",", ":")).encode("utf-8")
-            h = self._app_headers()
-            h.update(self._req_headers(env))
-            if self.BUSINESS_MODE == "direct":
-                code, resp = self._post(path, body_bytes, h)
-            else:
-                code, resp = self._post("/api/sync/push", body_bytes, h)
+            code, resp = self._send(payload, path)
         j = None
         try:
             j = json.loads(resp.decode("utf-8"))
@@ -731,6 +540,104 @@ def _log(msg):
         print("[NOX]", msg)
     except Exception:
         pass
+    try:
+        _diag(msg)
+    except Exception:
+        pass
+
+
+_DIAG = []
+_DIAG_MAX = 80
+_DIAG_FILE = ""
+_DIAG_FILE_READY = False
+_DIAG_KEYS = ("诊断", "诊断信息", "自检", "debug", "diag", "日志", "状态")
+
+
+def _diag_candidates():
+    paths = []
+    try:
+        from java import jclass
+        context = jclass("com.chaquo.python.Python").getPlatform().getApplication()
+        try:
+            value = context.getExternalFilesDir(None)
+            if value:
+                paths.append(str(value))
+        except Exception:
+            pass
+        try:
+            value = context.getFilesDir()
+            if value:
+                paths.append(str(value))
+        except Exception:
+            pass
+    except Exception:
+        pass
+    for path in ("/storage/emulated/0/Download", "/sdcard/Download"):
+        try:
+            if os.path.isdir(path):
+                paths.append(path)
+        except Exception:
+            pass
+    try:
+        import tempfile
+        paths.append(tempfile.gettempdir())
+    except Exception:
+        pass
+    try:
+        paths.append(os.path.join(os.path.expanduser("~"), ".zhuoyi"))
+    except Exception:
+        pass
+    return paths
+
+
+def _diag_file():
+    global _DIAG_FILE, _DIAG_FILE_READY
+    if _DIAG_FILE_READY:
+        return _DIAG_FILE
+    _DIAG_FILE_READY = True
+    for root in _diag_candidates():
+        try:
+            if not root or not os.path.isdir(root):
+                continue
+            path = os.path.join(root, "zhuoyi-diag.log")
+            with open(path, "a", encoding="utf-8") as fh:
+                fh.write("")
+            _DIAG_FILE = path
+            break
+        except Exception:
+            continue
+    return _DIAG_FILE
+
+
+def _diag(msg):
+    try:
+        line = "%s %s" % (time.strftime("%m-%d %H:%M:%S"), msg)
+        _DIAG.append(line)
+        if len(_DIAG) > _DIAG_MAX:
+            _DIAG.pop(0)
+    except Exception:
+        pass
+    try:
+        path = _diag_file()
+        if path:
+            with open(path, "a", encoding="utf-8") as fh:
+                fh.write(line + "\n")
+    except Exception:
+        pass
+
+
+def _diag_text():
+    rows = ["【追忆影视 诊断】", "",
+            "requests=%s  python=%s" % (
+                globals().get("requests") is not None,
+                sys.version.split()[0]),
+            "base=%s" % (globals().get("RELAY_BASE") or "(未发现)"),
+            "登录=%s  账号=%s" % (
+                "已登录" if globals().get("ACCESS_TOKEN") else "未登录",
+                globals().get("_CUR_ACCOUNT") or "游客"),
+            "诊断日志=%s" % (_diag_file() or "不可写"), ""]
+    rows.extend(_DIAG[-40:] or ["(暂无记录)"])
+    return "\n".join(rows)
 _SRC_BY_FLAG = {}
 
 ACCESS_TOKEN = ""
@@ -749,6 +656,8 @@ _AUTO_ERR = ""
 
 _PARSE_CACHE = {}
 _PARSE_CACHE_TTL = 90
+_HOME_DEADLINE = 25
+_PROBE_TIMEOUT = 8
 
 _BUILTIN_ACCOUNTS = [
     ("noxupja2jdf7", "Nxo8sRaBoNaK1O"),
@@ -756,14 +665,6 @@ _BUILTIN_ACCOUNTS = [
 ]
 _ACCT_IDX = -1
 _CUR_ACCOUNT = ""
-_DM_BASE = ""
-_DM_BY_EP = {}
-_DM_CACHE = {}
-_DM_ENABLED = True
-_DM_LIMIT = 2000
-
-_DM_PLATFORMS = ("iqiyi.com", "v.qq.com", "qq.com", "youku.com", "bilibili.com",
-                 "mgtv.com", "sohu.com", "letv.com", "vipmgtv.com")
 _INVITE_CODE = ""
 
 def _login(name, password, remember=False):
@@ -803,6 +704,23 @@ def _state_paths():
     paths = []
     if _STATE_PATH:
         paths.append(_STATE_PATH)
+    # Android(Chaquopy) 下 ~ 通常不可写或重启即丢，账号必须落在应用私有目录，
+    # 否则每次启动都要重新注册，很快撞上服务端的新号/频率限制，表现为“兼容差”。
+    try:
+        from java import jclass
+        context = jclass("com.chaquo.python.Python").getPlatform().getApplication()
+        for getter in ("getExternalFilesDir", "getFilesDir"):
+            try:
+                if getter == "getExternalFilesDir":
+                    folder = context.getExternalFilesDir(None)
+                else:
+                    folder = context.getFilesDir()
+                if folder:
+                    paths.append(os.path.join(str(folder), "zhuoyi", "account.json"))
+            except Exception:
+                pass
+    except Exception:
+        pass
     try:
         paths.append(os.path.join(os.path.expanduser("~"), ".zhuoyi", "account.json"))
     except Exception:
@@ -983,120 +901,6 @@ try:
     import zlib as _zlib
 except Exception:
     _zlib = None
-def _cap_inflate(data):
-    pos = 0
-    if len(data) > 2 and (data[0] & 0x0f) == 8 and ((data[0] << 8) | data[1]) % 31 == 0:
-        pos = 2
-    bitbuf = 0
-    bitcnt = 0
-    out = bytearray()
-    def getbits(n):
-        nonlocal pos, bitbuf, bitcnt
-        while bitcnt < n:
-            bitbuf |= data[pos] << bitcnt
-            pos += 1
-            bitcnt += 8
-        v = bitbuf & ((1 << n) - 1)
-        bitbuf >>= n
-        bitcnt -= n
-        return v
-    def build(lengths):
-        maxb = max(lengths) if lengths else 0
-        cnt = [0] * (maxb + 1)
-        for l in lengths:
-            if l:
-                cnt[l] += 1
-        code = 0
-        nxt = [0] * (maxb + 2)
-        for b in range(1, maxb + 1):
-            code = (code + cnt[b - 1]) << 1
-            nxt[b] = code
-        tab = {}
-        for i, l in enumerate(lengths):
-            if l:
-                tab[(l, nxt[l])] = i
-                nxt[l] += 1
-        return tab
-    def decode(tab):
-        nonlocal bitbuf, bitcnt, pos
-        code = 0
-        length = 0
-        while True:
-            while bitcnt < 1:
-                bitbuf |= data[pos] << bitcnt
-                pos += 1
-                bitcnt += 8
-            code = (code << 1) | (bitbuf & 1)
-            bitbuf >>= 1
-            bitcnt -= 1
-            length += 1
-            sym = tab.get((length, code))
-            if sym is not None:
-                return sym
-            if length > 15:
-                raise ValueError('bad huffman code')
-    LB = [3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,35,43,51,59,67,83,99,115,131,163,195,227,258]
-    LE = [0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0]
-    DB = [1,2,3,4,5,7,9,13,17,25,33,49,65,97,129,193,257,385,513,769,1025,1537,2049,3073,4097,6145,8193,12289,16385,24577]
-    DE = [0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,12,12,13,13]
-    fixed_lit = [8]*144 + [9]*112 + [7]*24 + [8]*8
-    fixed_dist = [5]*30
-    while True:
-        final = getbits(1)
-        btype = getbits(2)
-        if btype == 0:
-            bitbuf = 0
-            bitcnt = 0
-            ln = data[pos] | (data[pos+1] << 8)
-            pos += 2
-            pos += 2
-            out += data[pos:pos+ln]
-            pos += ln
-        elif btype in (1, 2):
-            if btype == 1:
-                lit = build(fixed_lit)
-                dist = build(fixed_dist)
-            else:
-                hlit = getbits(5) + 257
-                hdist = getbits(5) + 1
-                hclen = getbits(4) + 4
-                order = [16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15]
-                clen = [0]*19
-                for i in range(hclen):
-                    clen[order[i]] = getbits(3)
-                cl = build(clen)
-                lengths = []
-                while len(lengths) < hlit + hdist:
-                    s = decode(cl)
-                    if s < 16:
-                        lengths.append(s)
-                    elif s == 16:
-                        lengths += [lengths[-1]] * (getbits(2) + 3)
-                    elif s == 17:
-                        lengths += [0] * (getbits(3) + 3)
-                    else:
-                        lengths += [0] * (getbits(7) + 11)
-                lit = build(lengths[:hlit])
-                dist = build(lengths[hlit:hlit+hdist])
-            while True:
-                sym = decode(lit)
-                if sym < 256:
-                    out.append(sym)
-                elif sym == 256:
-                    break
-                else:
-                    sym -= 257
-                    length = LB[sym] + getbits(LE[sym])
-                    dsym = decode(dist)
-                    distance = DB[dsym] + getbits(DE[dsym])
-                    src = len(out) - distance
-                    for k in range(length):
-                        out.append(out[src + k])
-        else:
-            raise ValueError('bad block type')
-        if final:
-            break
-    return bytes(out)
 def _cap_png_rgba(data):
     if data[:8] != b'\x89PNG\r\n\x1a\n':
         raise ValueError('not png')
@@ -1127,7 +931,7 @@ def _cap_png_rgba(data):
             break
     if inter:
         raise ValueError('interlaced png not supported')
-    raw = _zlib.decompress(b''.join(idat)) if _zlib else _cap_inflate(b''.join(idat))
+    raw = _zlib.decompress(b''.join(idat)) if _zlib else b''
     ch = {0:1, 2:3, 3:1, 4:2, 6:4}.get(ct)
     if not ch:
         raise ValueError('bad color type')
@@ -1387,6 +1191,55 @@ def _token_uid(tok):
         return int(d.get("uid") or 0)
     except Exception:
         return 0
+def _save_session():
+    """把握手得到的会话密钥落盘，下次启动直接复用（过期才重握手）。"""
+    try:
+        if not (CLIENT.aes_key and CLIENT.hmac_key):
+            return False
+        _STATE["session"] = {
+            "aes_key": CLIENT.aes_key,
+            "hmac_key": CLIENT.hmac_key,
+            "expires_at": CLIENT.expires_at or 0,
+            "saved_at": int(time.time()),
+        }
+        _save_account_state()
+        return True
+    except Exception as e:
+        _log("会话密钥保存失败: %s" % str(e)[:80])
+        return False
+
+
+def _restore_session():
+    global AES_KEY, HMAC_KEY
+    try:
+        s = _STATE.get("session")
+        if not isinstance(s, dict):
+            return False
+        exp = float(s.get("expires_at") or 0)
+        if not exp or exp <= time.time() + 60:
+            return False
+        a = s.get("aes_key") or ""
+        h = s.get("hmac_key") or ""
+        if not (a and h):
+            return False
+        try:
+            # 坏密钥会让每次业务调用都报 "bad key length"，必须先验长度
+            if len(b64d(a)) != 32 or len(b64d(h)) != 32:
+                _log("已保存的会话密钥无效，忽略并重新握手")
+                return False
+        except Exception:
+            return False
+        AES_KEY = a
+        HMAC_KEY = h
+        CLIENT.aes_key = a
+        CLIENT.hmac_key = h
+        CLIENT.expires_at = exp
+        _log("复用已保存的会话密钥(剩余 %.1f 小时)" % ((exp - time.time()) / 3600.0))
+        return True
+    except Exception:
+        return False
+
+
 def _vip_left_hours(exp):
     try:
         t = time.strptime(str(exp), "%Y-%m-%d %H:%M:%S")
@@ -1494,6 +1347,32 @@ def _ensure_account(allow_register=True):
         except Exception as e:
             _log("内置账号池失败: %s" % str(e)[:100])
     return ACCESS_TOKEN
+_ACCT_THREAD = None
+
+
+def _start_account_init():
+    global _ACCT_THREAD
+    if _ACCT_THREAD is not None and _ACCT_THREAD.is_alive():
+        return
+    def runner():
+        try:
+            _ensure_account()
+        except Exception as e:
+            _log("账号初始化失败: %s" % str(e)[:100])
+    try:
+        thread = threading.Thread(target=runner)
+        thread.daemon = True
+        thread.start()
+        _ACCT_THREAD = thread
+        _log("账号初始化已转后台线程")
+    except Exception as e:
+        _log("后台线程启动失败，退回同步: %s" % str(e)[:80])
+        try:
+            _ensure_account()
+        except Exception as e2:
+            _log("账号初始化失败: %s" % str(e2)[:100])
+
+
 def _norm_ext(extend):
     if not isinstance(extend, str):
         return extend
@@ -1510,36 +1389,46 @@ def _norm_ext(extend):
         except Exception:
             pass
     return extend
+def _ext_get(extend, keys):
+    if not isinstance(extend, dict):
+        return None
+    for k in keys:
+        v = extend.get(k)
+        if v not in (None, ""):
+            return v
+    return None
+
+
+def _ext_flag(extend, keys):
+    v = _ext_get(extend, keys)
+    if v is None:
+        return None
+    return v is True or str(v).lower() in ("1", "true", "yes", "on")
+
+
 def _do_init(base=None, extend=None):
-    global RELAY_BASE, ACCESS_TOKEN, _SHOW_ALL, _AUTO_REGISTER, _AUTO_DONE, _INVITE_CODE, _DM_ENABLED, _DM_LIMIT, _STATE_PATH
+    global RELAY_BASE, ACCESS_TOKEN, _SHOW_ALL, _AUTO_REGISTER, _AUTO_DONE, _INVITE_CODE, _STATE_PATH
     extend = _norm_ext(extend)
     try:
         _load_account_state()
     except Exception:
         pass
-    if isinstance(extend, dict):
-        for k in ("state_path", "statePath", "account_file"):
-            if extend.get(k):
-                _STATE_PATH = str(extend[k]).strip()
-                break
-        if _STATE_PATH:
-            try:
-                _load_account_state()
-            except Exception:
-                pass
+    v = _ext_get(extend, ("state_path", "statePath", "account_file"))
+    if v:
+        _STATE_PATH = str(v).strip()
+        try:
+            _load_account_state()
+        except Exception:
+            pass
+    v = _ext_get(extend, ("base", "base_url", "baseUrl", "host", "url"))
     if base:
         RELAY_BASE = str(base).rstrip("/")
-    elif isinstance(extend, dict):
-        for k in ("base", "base_url", "baseUrl", "host", "url"):
-            if extend.get(k):
-                RELAY_BASE = str(extend[k]).rstrip("/")
-                break
-    elif isinstance(extend, str):
-        s = extend.strip()
-        if s.startswith("http"):
-            RELAY_BASE = s.rstrip("/")
+    elif v:
+        RELAY_BASE = str(v).rstrip("/")
+    elif isinstance(extend, str) and extend.strip().startswith("http"):
+        RELAY_BASE = extend.strip().rstrip("/")
     if isinstance(extend, dict):
-        tok = extend.get("token") or extend.get("access_token") or ""
+        tok = _ext_get(extend, ("token", "access_token")) or ""
         if tok:
             ACCESS_TOKEN = str(tok).strip()
             try:
@@ -1554,7 +1443,7 @@ def _do_init(base=None, extend=None):
             except Exception as e:
                 _log("VIP 续期异常: %s" % str(e)[:80])
         else:
-            nm = extend.get("name") or extend.get("username") or ""
+            nm = _ext_get(extend, ("name", "username")) or ""
             pw = extend.get("password") or ""
             if nm and pw:
                 try:
@@ -1567,44 +1456,25 @@ def _do_init(base=None, extend=None):
                 except Exception as e:
                     _log("登录失败: %s" % e)
     if isinstance(extend, dict):
-        for k in ("only_free", "free_only", "hide_locked"):
-            v = extend.get(k)
-            if v is True or str(v).lower() in ("1", "true", "yes", "on"):
-                _SHOW_ALL = False
-        for k in ("allow_vip", "show_all_lines", "all_lines", "show_vip"):
-            v = extend.get(k)
-            if v is not None:
-                _SHOW_ALL = bool(v is True or str(v).lower() in ("1", "true", "yes", "on"))
-                break
-        for k in ("invite_code", "invite", "invitation_code"):
-            v = extend.get(k)
-            if v:
-                _INVITE_CODE = str(v).strip()
-                break
-        for k in ("danmaku_limit", "dm_limit", "danmaku_max"):
-            v = extend.get(k)
-            if v is not None:
-                try:
-                    _DM_LIMIT = int(v)
-                except Exception:
-                    pass
-                break
-        for k in ("danmaku", "danmu", "danmaku_enabled"):
-            v = extend.get(k)
-            if v is not None:
-                _DM_ENABLED = bool(v is True or str(v).lower() in ("1", "true", "yes", "on"))
-                break
-        for k in ("auto_register", "autoreg", "auto_reg"):
-            v = extend.get(k)
-            if v is not None:
-                _AUTO_REGISTER = bool(v is True or str(v).lower() in ("1", "true", "yes", "on"))
-                break
+        if _ext_flag(extend, ("only_free", "free_only", "hide_locked")):
+            _SHOW_ALL = False
+        f = _ext_flag(extend, ("allow_vip", "show_all_lines", "all_lines", "show_vip"))
+        if f is not None:
+            _SHOW_ALL = f
+        v = _ext_get(extend, ("invite_code", "invite", "invitation_code"))
+        if v:
+            _INVITE_CODE = str(v).strip()
+        f = _ext_flag(extend, ("auto_register", "autoreg", "auto_reg"))
+        if f is not None:
+            _AUTO_REGISTER = f
     if not RELAY_BASE:
-        load_config(verbose=True)
-        if not RELAY_BASE:
-            discover_base(verbose=True)
+        _log("未配置基址, 使用内置默认: %s" % RELAY_BASE)
     if RELAY_BASE:
         CLIENT.base = RELAY_BASE.rstrip("/")
+        try:
+            _restore_session()
+        except Exception:
+            pass
         try:
             dev = _ensure_device_id()
             if CLIENT.device_id != dev:
@@ -1617,11 +1487,10 @@ def _do_init(base=None, extend=None):
         except Exception as e:
             _log("握手未通过(不影响源加载): %s" % e)
     # 账号初始化放在握手之后: 注册/登录必须绑定本机私有设备号
+    # 关键: 注册/登录(含验证码识别、共享账号轮询)耗时可达 1 分钟以上，
+    # 放在 init 里同步跑会把 TVBox 首页卡在“一直加载”，改为后台线程。
     if not ACCESS_TOKEN:
-        try:
-            _ensure_account()
-        except Exception as e:
-            _log("账号初始化失败: %s" % str(e)[:100])
+        _start_account_init()
     try:
         _log("会话状态: 设备号=%s 账号=%s token=%s" % (
             CLIENT.device_id,
@@ -1664,6 +1533,16 @@ def _tv_filters(fl):
         if items:
             out[label] = items
     return out
+def _cached_home():
+    try:
+        cache = _STATE.get("home_cache")
+        if isinstance(cache, dict) and cache.get("class"):
+            return cache
+    except Exception:
+        pass
+    return None
+
+
 def homeContent(filter=None):
     cats = []
     filters = {}
@@ -1684,24 +1563,121 @@ def homeContent(filter=None):
     except Exception as e:
         _log("homeContent 取分类失败: %s" % e)
     if not cats:
-        cats = [{"type_id": "1", "type_name": "电视剧"}]
+        cached = _cached_home()
+        if cached:
+            cats = list(cached.get("class") or [])
+            filters = dict(cached.get("filters") or {})
+            _log("分类接口失败，回退到上次缓存的分类")
+        else:
+            cats = [{"type_id": "1", "type_name": "电视剧"}]
     out = {"class": cats}
     if filters:
         out["filters"] = filters
+    # 短剧提到电视剧后面, 首页一眼能进
     try:
-        out["list"] = _home_video()
+        ds_idx = None
+        for i, c in enumerate(cats):
+            if str(c.get("type_name") or "").strip() == "短剧":
+                ds_idx = i
+                break
+        if ds_idx is not None and ds_idx > 1:
+            cats.insert(1, cats.pop(ds_idx))
     except Exception:
-        out["list"] = []
+        pass
+    try:
+        rows = _with_deadline(lambda: _home_video(cats), _HOME_DEADLINE)
+        if rows is None:
+            _log("首页推荐超时，改用缓存")
+            cached = _cached_home()
+            rows = list((cached or {}).get("list") or [])
+        out["list"] = rows
+    except Exception as e:
+        _log("首页推荐失败: %s" % str(e)[:100])
+        cached = _cached_home()
+        out["list"] = list((cached or {}).get("list") or [])
+    try:
+        if out.get("class") and (out.get("list") or filters):
+            _STATE["home_cache"] = {
+                "class": out.get("class"),
+                "filters": filters,
+                "list": (out.get("list") or [])[:36],
+                "saved_at": int(time.time()),
+            }
+            _save_account_state()
+    except Exception:
+        pass
     return out
-def _home_video():
+def _find_type_id(cats, name):
+    for c in cats or []:
+        if not isinstance(c, dict):
+            continue
+        if str(c.get("type_name") or "").strip() == name:
+            return str(c.get("type_id") or "")
+    return ""
+def _category_items(tid, pg="1", limit=30):
+    try:
+        r = CLIENT.call("GET", _qs("/api/category", type=tid, page=pg, limit=limit))
+        d = _unwrap(r)
+        return [_vod_item(v) for v in _as_list(d) if isinstance(v, dict)]
+    except Exception as e:
+        _log("分类 %s 取列表失败: %s" % (tid, str(e)[:80]))
+        return []
+def _with_deadline(fn, seconds):
+    """限时执行；超时返回 None，避免首页无限转圈。"""
+    box = {}
+
+    def runner():
+        try:
+            box["value"] = fn()
+        except Exception as e:
+            box["error"] = e
+    try:
+        thread = threading.Thread(target=runner)
+        thread.daemon = True
+        thread.start()
+        thread.join(seconds)
+    except Exception as e:
+        _log("限时执行异常: %s" % str(e)[:80])
+        return None
+    if "error" in box:
+        raise box["error"]
+    return box.get("value")
+
+
+def _home_video(cats=None):
+    """首页推荐 = 短剧(最新) + 推荐流"""
+    rows = []
+    sid = _find_type_id(cats or [], "短剧")
+    if not sid:
+        try:
+            sid = _find_type_id(_as_list(_unwrap(CLIENT.call("GET", "/api/categories"))), "短剧")
+        except Exception:
+            sid = ""
+    if sid:
+        try:
+            for v in _category_items(sid, "1", 12):
+                rm = str(v.get("vod_remarks") or "")
+                v["vod_remarks"] = ("短剧·%s" % rm) if rm else "短剧"
+                rows.append(v)
+        except Exception as e:
+            _log("短剧加载失败: %s" % str(e)[:80])
     try:
         r = CLIENT.call("GET", _qs("/api/recommend/for-you", page=1, limit=30))
-        return [_vod_item(v) for v in _as_list(_unwrap(r)) if isinstance(v, dict)]
+        rows.extend([_vod_item(v) for v in _as_list(_unwrap(r)) if isinstance(v, dict)])
     except Exception as e:
         _log("homeVideoContent 失败: %s" % e)
-        return []
+    return rows
 def homeVideoContent():
-    return {"list": _home_video()}
+    try:
+        rows = _with_deadline(lambda: _home_video(), _HOME_DEADLINE)
+        if rows is None:
+            cached = _cached_home()
+            rows = list((cached or {}).get("list") or [])
+        return {"list": rows}
+    except Exception as e:
+        _log("homeVideoContent 失败: %s" % str(e)[:100])
+        cached = _cached_home()
+        return {"list": list((cached or {}).get("list") or [])}
 _EXTEND_TO_QUERY = {"地区": "areas", "类型": "classes", "年份": "years",
                     "areas": "areas", "classes": "classes", "years": "years"}
 def _extend_query(extend):
@@ -1732,44 +1708,16 @@ def categoryContent(tid, pg="1", filter=None, extend=None):
     except Exception:
         return {"list": [], "page": str(pg)}
 def detailContent(ids):
-    global _DM_BASE
-    _ensure_account()
+    # 注册/登录可能耗时几十秒，详情页不能被它拖死：没有 token 就先按游客取，
+    # 同时后台把账号补上。
+    if not ACCESS_TOKEN:
+        _start_account_init()
     vid = ids[0] if isinstance(ids, list) else ids
     try:
         r = CLIENT.call("GET", "/api/videos/%s" % vid)
         d = _unwrap(r)
         if not isinstance(d, dict):
             d = {}
-        try:
-            _DM_BASE = str(d.get("danmaku_api_base") or _DM_BASE)
-        except Exception:
-            pass
-        try:
-            _DM_BY_EP.clear()
-            page_by_idx = {}
-            for ss in (d.get("play_sources") or []):
-                for idx, e2 in enumerate(ss.get("episodes") or []):
-                    u2 = e2.get("url") or ""
-                    if not u2.startswith("http"):
-                        continue
-                    low = u2.lower()
-                    is_plat = any(p in low for p in _DM_PLATFORMS)
-                    cur = page_by_idx.get(idx)
-                    if cur is None or (is_plat and not cur[1]):
-                        page_by_idx[idx] = (u2, is_plat)
-            for ss in (d.get("play_sources") or []):
-                for idx, e2 in enumerate(ss.get("episodes") or []):
-                    u2 = e2.get("url") or ""
-                    if not u2.startswith("http"):
-                        ref2 = page_by_idx.get(idx)
-                        if ref2:
-                            _DM_BY_EP[u2] = ref2[0]
-        except Exception:
-            pass
-        try:
-            _dm_prefetch()
-        except Exception:
-            pass
         vod = {
             "vod_id": str(vid),
             "vod_name": str(d.get("vod_name") or ""),
@@ -1822,10 +1770,19 @@ def detailContent(ids):
         return {"list": []}
 def searchContent(key, quick="", pg="1"):
     try:
+        text = str(key or "").strip()
+        if text in _DIAG_KEYS:
+            return {"list": [{"vod_id": "diag",
+                              "vod_name": "【诊断】追忆影视",
+                              "vod_pic": "",
+                              "vod_remarks": "点开看详情",
+                              "vod_content": _diag_text()}],
+                    "page": str(pg)}
         r = CLIENT.call("GET", _qs("/api/search", keyword=key, page=pg))
         return {"list": [_vod_item(v) for v in _as_list(_unwrap(r)) if isinstance(v, dict)],
                 "page": str(pg)}
-    except Exception:
+    except Exception as e:
+        _log("搜索失败: %s" % str(e)[:120])
         return {"list": [], "page": str(pg)}
 _VIDEO_EXT = (".m3u8", ".mp4", ".ts", ".mkv", ".flv", ".avi", ".mov", ".webm")
 
@@ -1880,201 +1837,25 @@ def _probe_media_head(ct, head):
     if head[:5].lower() == b"<html" or ct.startswith("text/html"):
         return False, ct or "text/html"
     return False, ct
-def _fetch_danmaku(url, timeout=12, limit=0):
-    """取一集弹幕, 返回 rows: [{t:秒, mode:1滚动/4底部/5顶部, color:#RRGGBB, text:文本}]"""
-    if not url or not _DM_BASE or not _DM_ENABLED:
-        return []
-    if not limit:
-        limit = _DM_LIMIT
-    if limit <= 0:
-        return []
-    cached = _DM_CACHE.get(url)
-    if cached is not None:
-        return cached
-    try:
-        import urllib.request
-        full = _DM_BASE + urllib.parse.quote(url, safe="")
-        req = urllib.request.Request(full, headers={"User-Agent": NOX_UA})
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            raw = resp.read(2000000)
-        obj = json.loads(raw.decode("utf-8", "replace"))
-        items = obj.get("danmuku") or obj.get("danmaku") or []
-        out = []
-        for it in items:
-            try:
-                t = float(it[0])
-                pos = str(it[1] or "")
-                color = str(it[2] or "#FFFFFF")
-                text = str(it[4] if len(it) > 4 else "")
-                mode = 5 if pos == "top" else (4 if pos == "bottom" else 1)
-                if text:
-                    out.append({"t": t, "text": text, "color": color, "mode": mode})
-            except Exception:
-                continue
-        if len(out) > limit:
-            step = len(out) / float(limit)
-            out = [out[int(i * step)] for i in range(limit)]
-        _DM_CACHE[url] = out
-        return out
-    except Exception as e:
-        _log("弹幕获取失败: %s" % str(e)[:90])
-        return []
 
-def _dm_ref_for(ep, direct):
-    if isinstance(ep, str) and ep.startswith("http"):
-        return ep
-    try:
-        ref = _DM_BY_EP.get(ep)
-    except Exception:
-        ref = None
-    if ref:
-        return ref
-    return direct
+
+
 _DM_SRV = None
 _DM_PORT = 0
 _DM_XML = {}
 _DM_SEQ = [0]
 
 
-def _dm_color_int(c):
-    s = str(c or "").strip().lstrip("#")
-    try:
-        v = int(s, 16)
-    except Exception:
-        return 16777215
-    if v < 0 or v > 16777215:
-        return 16777215
-    return v
 
 
-def _dm_xml(rows):
-    """B 站风格 XML: p=秒,模式,字号,颜色,... (第一个字段是秒, 写成毫秒会全落到片尾外)"""
-    out = ['<?xml version="1.0" encoding="UTF-8"?>', "<i>"]
-    for r in rows or []:
-        try:
-            t = float(r.get("t") or 0)
-            m = int(r.get("mode") or 1)
-            if m not in (1, 4, 5):
-                m = 1
-            c = _dm_color_int(r.get("color"))
-            txt = str(r.get("text") or "")
-            if not txt:
-                continue
-            out.append('<d p="%.2f,%d,25,%d,0,0,0,0">%s</d>'
-                       % (t, m, c, _html.escape(txt, quote=False)))
-        except Exception:
-            continue
-    out.append("</i>")
-    return "".join(out)
 
 
-class _DMHandler(http.server.BaseHTTPRequestHandler):
-    protocol_version = "HTTP/1.1"
-
-    def log_message(self, *a):
-        pass
-
-    def _cors(self):
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Private-Network", "true")
-        self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
-        self.send_header("Pragma", "no-cache")
-        self.send_header("Expires", "0")
-
-    def do_OPTIONS(self):
-        self.send_response(204)
-        self.send_header("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "*")
-        self.send_header("Access-Control-Max-Age", "86400")
-        self._cors()
-        self.send_header("Content-Length", "0")
-        self.end_headers()
-        self.close_connection = True
-
-    def do_HEAD(self):
-        self.send_response(200)
-        self.send_header("Content-Type", "application/xml; charset=utf-8")
-        self._cors()
-        self.send_header("Content-Length", "0")
-        self.end_headers()
-        self.close_connection = True
-
-    def do_GET(self):
-        rows = []
-        try:
-            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-            tok = (qs.get("t") or [""])[0]
-            rows = _DM_XML.get(tok) or []
-        except Exception:
-            rows = []
-        body = _dm_xml(rows).encode("utf-8")
-        self.send_response(200)
-        self.send_header("Content-Type", "application/xml; charset=utf-8")
-        self._cors()
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Connection", "close")
-        self.end_headers()
-        try:
-            self.wfile.write(body)
-        except OSError:
-            pass
-        self.close_connection = True
 
 
-def _dm_start_server():
-    global _DM_SRV, _DM_PORT
-    if _DM_SRV is not None:
-        return _DM_PORT
-    for port in (9981, 9982, 9983, 0):
-        try:
-            srv = http.server.ThreadingHTTPServer(("127.0.0.1", port), _DMHandler)
-        except Exception:
-            continue
-        try:
-            srv.daemon_threads = True
-        except Exception:
-            pass
-        threading.Thread(target=srv.serve_forever, daemon=True).start()
-        _DM_SRV = srv
-        try:
-            _DM_PORT = srv.server_address[1]
-        except Exception:
-            _DM_PORT = port
-        _log("弹幕本机路由: http://127.0.0.1:%d/dm" % _DM_PORT)
-        return _DM_PORT
-    return 0
 
 
-def _dm_payload(ep, direct):
-    """playerContent 的 danmaku 字段: [{name,url}], url 指向本机 XML 弹幕路由"""
-    ref = _dm_ref_for(ep, direct)
-    rows = _fetch_danmaku(ref)
-    if not rows:
-        return {}
-    port = _dm_start_server()
-    if not port:
-        return {}
-    _DM_SEQ[0] += 1
-    tok = "t%d_%d" % (int(time.time()), _DM_SEQ[0])
-    _DM_XML[tok] = rows
-    while len(_DM_XML) > 24:
-        _DM_XML.pop(list(_DM_XML.keys())[0], None)
-    q = urllib.parse.urlencode({"t": tok, "fmt": "xml",
-                                "_n": "%d%04x" % (int(time.time() * 1000),
-                                                 random.randint(0, 0xffff))})
-    url = "http://127.0.0.1:%d/dm?%s" % (port, q)
-    return {"danmaku": [{"name": "追忆影视弹幕", "url": url}]}
 
 
-def _dm_prefetch():
-    """详情阶段后台预热第 1 集弹幕, 让点播放时秒回"""
-    try:
-        for v in list(_DM_BY_EP.values()):
-            if v:
-                threading.Thread(target=_fetch_danmaku, args=(v,), daemon=True).start()
-                return
-    except Exception:
-        pass
 
 
 def _play(src, ep, _retry=0):
@@ -2085,10 +1866,6 @@ def _play(src, ep, _retry=0):
         hit = _PARSE_CACHE.get(ck)
         if hit and (time.time() - hit[0]) < _PARSE_CACHE_TTL:
             out = dict(hit[1])
-            try:
-                out.update(_dm_payload(ep, out.get("url") or ""))
-            except Exception:
-                pass
             return out
         body = json.dumps({"source_code": src, "url": ep}, separators=(",", ":"))
         r = CLIENT.call("POST", "/api/videos/parse-url", body=body)
@@ -2103,12 +1880,11 @@ def _play(src, ep, _retry=0):
                 if not _looks_playable(url):
                     _log("线路 %s 解析结果是网页地址, 需外部解析: %s" % (src, url[:100]))
                     return {"parse": 1, "url": url, "header": hdr}
-                ok, ct, ua = _probe_media(url, hdr)
+                ok, ct, ua = _probe_media(url, hdr, timeout=_PROBE_TIMEOUT)
                 if not ok:
                     _log("线路 %s 直链探测未确认 (ct=%s), 仍按服务端签发地址返回: %s"
                          % (src, ct, url[:90]))
                     out = {"parse": 0, "url": url, "header": hdr}
-                    out.update(_dm_payload(ep, url))
                     return out
                 if ua:
                     hdr["User-Agent"] = ua
@@ -2119,7 +1895,6 @@ def _play(src, ep, _retry=0):
                     _PARSE_CACHE[ck] = (time.time(), dict(out))
                 except Exception:
                     pass
-                out.update(_dm_payload(ep, url))
                 return out
             _log("该线路未解析出直链: %s" % json.dumps(d, ensure_ascii=False)[:160])
     except Exception as e:
@@ -2131,9 +1906,22 @@ def _play(src, ep, _retry=0):
                 return _play(src, ep, 1)
             except Exception:
                 pass
-        if "403" in s or "401" in s or "需要登录" in s or "VIP" in s:
+        if "403" in s or "401" in s or "需要登录" in s or "VIP" in s or "会员" in s:
             if _retry == 0:
                 recovered = False
+                # 0) 若是 VIP 线路且 VIP 已过期 -> 看广告换时长（站方规则：1 个广告 = 12 小时）
+                #    必须在换会话/换账号之前做：换账号不一定带来 VIP，而广告是必然能续上的。
+                if _vip_flag_in_src(src):
+                    try:
+                        st = _unwrap(CLIENT.call("GET", "/api/vip/status")) or {}
+                        left = _vip_left_hours(st.get("expires_at"))
+                        if not st.get("is_vip") or left <= 0.2:
+                            _log("VIP 已过期(剩%.1f小时)，尝试看广告换时长" % left)
+                            if _ensure_vip(force=True):
+                                time.sleep(1.0)
+                                return _play(src, ep, 1)
+                    except Exception as e:
+                        _log("广告换时长失败: %s" % str(e)[:80])
                 # 1) 先换会话(不动别人正在用的会话)
                 if _refresh_session():
                     try:
@@ -2174,6 +1962,15 @@ def playerContent(quan, flag, id):
     src, ep = _split_flag_id(flag, id)
     src = _SRC_BY_FLAG.get(src, _SRC_BY_FLAG.get(_strip_level(src), src))
     return _play(src, ep)
+def _vip_flag_in_src(src):
+    """判断这条线路是不是 VIP 等级（4K 那几条）。
+    服务端对 vip 线路硬校验：VIP 过期直接回『该线路仅对VIP会员开放』。
+    """
+    try:
+        return bool(src) and _strip_level(str(src)).find("蓝光4K") >= 0 or                (str(src) in ("newxfyun", "zijianm3u8", "RR4K", "rr4k"))
+    except Exception:
+        return False
+
 def _strip_level(flag):
     if isinstance(flag, str):
         return re.sub(r"\[(login|vip)\]$", "", flag)
@@ -2196,34 +1993,31 @@ def isVideoFormat(url):
 def manualVideoCheck():
     return True
 def destroy():
-    global _DM_SRV, _DM_PORT
-    srv = _DM_SRV
-    _DM_SRV = None
-    _DM_PORT = 0
     try:
-        _DM_XML.clear()
+        if _SESSION is not None:
+            _SESSION.close()
     except Exception:
         pass
-    if srv is not None:
-        try:
-            srv.shutdown()
-            srv.server_close()
-        except Exception:
-            pass
 class Spider(_BaseSpider):
     def getName(self):
         return "追忆影视"
     def init(self, extend=""):
         try:
             _do_init(extend=extend)
+            _diag("init 完成 base=%s" % (RELAY_BASE or "(未知)"))
         except Exception as e:
             _log("init 失败: %s" % e)
+            _diag("init 失败: %r" % (e,))
     def isVideoFormat(self, url):
         return isVideoFormat(url)
     def manualVideoCheck(self):
         return True
     def homeContent(self, filter=False):
-        return homeContent(filter)
+        try:
+            return homeContent(filter)
+        except Exception as e:
+            _log("homeContent 异常: %s" % str(e)[:120])
+            return {"class": [{"type_id": "1", "type_name": "电视剧"}], "list": []}
     def homeVideoContent(self):
         return homeVideoContent()
     def categoryContent(self, tid, pg="1", filter=False, extend=None):
@@ -2231,58 +2025,21 @@ class Spider(_BaseSpider):
     def detailContent(self, ids):
         return detailContent(ids)
     def searchContent(self, key, quick=False, pg="1"):
-        return searchContent(key, quick, pg)
+        try:
+            return searchContent(key, quick, pg)
+        except Exception as e:
+            _log("searchContent 异常: %s" % str(e)[:120])
+            return {"list": [], "page": str(pg)}
     def playerContent(self, flag, id, vipFlags=None):
         src, ep = _split_flag_id(flag, id)
         src = _SRC_BY_FLAG.get(src, _SRC_BY_FLAG.get(_strip_level(src), src))
         return _play(src, ep)
     def localProxy(self, param):
-        return None
+        # 严格分支要求 [status, contentType, content, headers, length]，
+        # 直接返回 None 会在部分客户端抛空指针。
+        return [404, "text/plain", "", {}, 0]
     def destroy(self):
         try:
             destroy()
         except Exception:
             pass
-if __name__ == "__main__":
-
-    key = os.urandom(32)
-    pt = b"hello nox"
-    blob = aes_gcm_encrypt(key, pt)
-    assert aes_gcm_decrypt(key, blob) == pt
-    print("[self-test] AES-256-GCM round-trip OK, blob len", len(blob))
-    _k = bytes.fromhex("00000000000000000000000000000000")
-    _iv = bytes.fromhex("000000000000000000000000")
-    _p = bytes.fromhex("00000000000000000000000000000000")
-    _b = aes_gcm_encrypt(_k, _p, iv=_iv)
-    assert _b[:12].hex() == "000000000000000000000000", _b.hex()
-    assert _b[12:28].hex() == "0388dace60b6a392f328c2b971b2fe78", _b.hex()
-    assert _b[-16:].hex() == "ab6e47d42cec13bdf53a67b21257bddf", _b.hex()
-    _w, _nr = _expand_key(bytes.fromhex(
-        "603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4"))
-    assert _aes_encrypt_block(bytes.fromhex("6bc1bee22e409f96e93d7e117393172a"),
-                               _w, _nr).hex() == "f3eed1bdb5d2a03c064b5a7e3db181f8"
-    print("[self-test] NIST GCM/AES KAT OK")
-    ct = rsa_oaep_encrypt(os.urandom(32))
-    print("[self-test] RSA-OAEP OK, ciphertext len", len(ct))
-    print("[self-test] RSA modulus bits:", _RSA_N.bit_length(), "e =", _RSA_E, "candidates:", len(_RSA_KEYS))
-    for u in CONFIG_MIRRORS:
-        t = _http_get(u)
-        print("[self-test] mirror", u, "->", (len(t) if t else "FAIL"))
-    if "--selftest" in sys.argv:
-        selftest()
-    if "--cr-sweep" in sys.argv:
-        modes = ["hmac_device_id", "hmac_temp_key", "hmac_challenge_device",
-                 "hmac_challenge_temp_key", "sha_challenge_device",
-                 "sha_device_challenge", "hmac_device_id_temp_key",
-                 "hmac_temp_key_device", "hmac_signature_challenge"]
-        cl = NoXClient()
-        for m in modes:
-            ch = cl.fetch_challenge()
-            try:
-                cfg = cl.handshake(challenge=ch,
-                                   challenge_response=make_challenge_response(
-                                       os.urandom(32), "x", ch, cl.device_id, mode=m))
-                print("[cr-sweep]", m, "=> SUCCESS", cfg)
-                break
-            except Exception as e:
-                print("[cr-sweep]", m, "=>", e)
