@@ -28,7 +28,7 @@
     {"key": "pansoui","api": "http://so.yinpai.xyz/wanpan.php?type=quark|uc|baidu|tianyi|xunlei|123","name": "盘搜|集合","type": 4},
     {"name": "大师兄","key": "大师兄","type": 3,"api": "./py/9f46cd2d278e847a096e1543fb81329b.py"},
     {"name": "爱影视","key": "爱影视","type": 3,"api": "./py/efe726ad69c79898714773fc6ab499af.py"},
-    {"key": "库克","name": "库克","type": 3,"api": "https://pan.szfx.top/down.php/0c3d47e0fc18c4f792605869b341f64a.py"},
+    {"key": "库克","name": "库克","type": 3,"api": "./py/0c3d47e0fc18c4f792605869b341f64a.py"},
     {"name": "咖咖","key": "咖咖","type": 3,"api": "./py/bdad251789db31cc334bc0e3ae8346cb.py"},
     {"key": "河豚","name": "河豚","type": 3,"api": "./py/f3a48cb6ac60402fd593c5acb5eb983a.py"},
     {"key": "秒看","name": "秒看|APP","type": 3,"api": "./py/9db866f912f7531dc53b9588a699b176.py"},
