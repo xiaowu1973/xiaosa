@@ -35,8 +35,9 @@ JSON 线路写法（配置里只挂这一条聚合线路即可）：
   ★ 2026-11-27 实测 UC（pr=UCBrowser）与夸克（pr=pc/ucpro）均可经 fr=wechat 匿名取直链，
     无 Cookie、ut 或转存，5GB 级视频 API 200、媒体 206；夸克不要使用 pr=UCBrowser（会报 41027）。
 - fast：仅聚合模式"仅UC免登/仅夸克免登"筛选用，1=只查有无链接（快），0=逐条试播（准但慢）。
-- 夸克匿名播放自动使用本地并发代理，无需任何开关或线程参数；代理内部固定96线程，
-  使用共享队列动态领块、48MiB 有界预读和慢块补拉。
+- 夸克匿名播放自动使用本地代理，无需任何开关或线程参数；代理内部是【单线程 asyncio
+  事件循环】版（不是多线程）：并发来自事件循环上挂的多条 TCP 连接而不是 OS 线程，
+  按序装配、播出即弃、窗口有界（RELAY_WINDOW_BYTES），慢块超时由空闲连接补拉。
 - UC 无限免登 = pc-api/file/download?pr=UCBrowser&fr=wechat 匿名直链（2026-11-27 实测恢复）。
 """
 
@@ -52,7 +53,9 @@ import re
 import threading
 import queue as _queue
 import urllib.error
-from urllib.parse import quote, unquote, urlencode
+import urllib.parse
+import asyncio
+from urllib.parse import quote, unquote, urlencode, urljoin
 from concurrent.futures import ThreadPoolExecutor, wait, as_completed
 
 import requests
@@ -533,7 +536,57 @@ class QuarkDrive:
 #   支持 Range / Content-Range（ExoPlayer 会带 Range）。
 # ★ 匿名夸克默认自动启用；任何一步失败都回退裸直链。
 # ---------------------------------------------------------------------------
+# 转码 HLS 并行中继：上游列表直播语义，播放器逐段串行拉、每段一次往返。
+# 本地并行预取分片 + 按序交付，在途窗口有界、播出即弃（内存与片长无关）。
+HLS_RELAY_MAX_ITEMS = 8
+HLS_RELAY_PREFETCH = 6
+HLS_RELAY_POLL_S = 1.0
+HLS_RELAY_WAIT_S = 6.0
+HLS_RELAY_PREFETCH_BYTES = 16 * 1024 * 1024
+# 直链中继的背压窗口字节封顶：取块窗口只留播放游标前方这些字节，
+# 内存峰值与片长无关。原来是 96 线程 × 8 预读 × 64KB ≈ 48MiB。
+RELAY_WINDOW_BYTES = 16 * 1024 * 1024
+_HTTP_TEXT = {200: "OK", 206: "Partial Content", 404: "Not Found",
+              502: "Bad Gateway", 500: "Internal Server Error",
+              429: "Too Many Requests", 503: "Service Unavailable"}
+
+
+class _AioConn:
+    """一条可复用的上游连接（reader/writer 对）。"""
+    __slots__ = ("reader", "writer", "key")
+
+    def __init__(self, reader, writer, key):
+        self.reader = reader
+        self.writer = writer
+        self.key = key
+
+    def alive(self):
+        try:
+            return not self.reader.at_eof()
+        except Exception:
+            return False
+
+    def close(self):
+        try:
+            self.writer.close()
+        except Exception:
+            pass
+
+
 class LocalStreamProxy:
+    """本地中继：**单线程事件循环（asyncio / epoll）版** —— 不是多线程。
+
+    旧实现是 96 个线程各自一个 requests.Session 阻塞拉块；这里整个代理
+    （本地 HTTP 服务、上游 Range 拉块、HLS 列表轮询与分片预取）全跑在
+    同一个 asyncio 事件循环线程上：
+      * 并发来自事件循环上挂的多条 TCP 连接，而不是操作系统线程；
+      * 每块 = 一个协程，按序装配、播出即弃、窗口有界（RELAY_WINDOW_BYTES）；
+      * 慢块超过 hedge_after 由空闲协程补拉同一块（先到先用）；
+      * 新 Range 请求到来直接取消旧泵（线程版只能等它自己发现 stop）。
+
+    对外接口与旧版一致：instance() / base_url() / register() /
+    register_hls() / _hls_get() / _hls_parse()，因此上层 Spider 无需改动。
+    """
     _inst = None
 
     @classmethod
@@ -543,51 +596,55 @@ class LocalStreamProxy:
         return cls._inst
 
     def __init__(self):
-        self._srv = None
         self._port = 0
+        self._loop = None
+        self._server = None
+        self._boot_lock = threading.Lock()
+        self._start_event = threading.Event()
         self._items = {}
+        self._hls_items = {}
         self._seq = 0
         self._lock = threading.Lock()
-        self.thread = 96        # 新版调度器两部原盘多轮实测：96 比48快，128无稳定增益；可由 ext 覆盖
-        self.block = 65536      # 小块降低顺序输出的队头等待；大块实测首开和卡顿反而更严重
-        self.readahead = 8      # 预读窗口 = 线程数 × 8 块；96线程时约48MiB，吸收持续供流波动
-        self.hedge_after = 1.5  # 最靠前的慢块超过 1.5 秒仍未完成，就由空闲连接补拉同一块
-        self.max_rescue = 4     # 最多 4 个补拉请求同时进行；先到先用，避免慢连接拖住整条流
-        self.cache = 64 * 1024 * 1024  # 跨 Range 请求保留未消费预读块；已写给播放器的块立即释放
+        self._ssl_ctx = None
+        self._ssl_ctx_nv = None
+        self.thread = 96        # 事件循环版：同时在途的连接数上限（协程数）
+        self.block = 65536
+        self.readahead = 8
+        self.hedge_after = 1.5
+        self.max_rescue = 4
 
     # ---------- 服务端 ----------
     def _ensure_server(self):
-        if self._srv is not None:
+        if self._port:
             return True
+        with self._boot_lock:
+            if self._port:
+                return True
+            self._start_event.clear()
+            try:
+                threading.Thread(target=self._run_loop, name="ws-aio-proxy",
+                                 daemon=True).start()
+                self._start_event.wait(10.0)
+            except Exception:
+                pass
+        return bool(self._port)
+
+    def _run_loop(self):
+        loop = None
         try:
-            import http.server as _hs
-            import socketserver as _ss
-            outer = self
-
-            class _Handler(_hs.BaseHTTPRequestHandler):
-                protocol_version = "HTTP/1.1"
-
-                def log_message(self, *a):
-                    pass
-
-                def do_HEAD(self):
-                    self.do_GET()
-
-                def do_GET(self):
-                    outer._handle(self)
-
-            class _Server(_ss.ThreadingMixIn, _hs.HTTPServer):
-                daemon_threads = True
-                allow_reuse_address = True
-
-            self._srv = _Server(("127.0.0.1", 0), _Handler)
-            self._port = self._srv.server_address[1]
-            threading.Thread(target=self._srv.serve_forever,
-                             kwargs={"poll_interval": 0.3}, daemon=True).start()
-            return True
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+            self._loop = loop
+            loop.run_until_complete(self._a_start_server())
+            self._start_event.set()
+            loop.run_forever()
         except Exception:
-            self._srv = None
-            return False
+            self._start_event.set()
+
+    async def _a_start_server(self):
+        self._server = await asyncio.start_server(self._a_on_client, "127.0.0.1", 0,
+                                                  limit=256 * 1024)
+        self._port = self._server.sockets[0].getsockname()[1]
 
     def base_url(self):
         return "http://127.0.0.1:%d" % self._port
@@ -602,32 +659,10 @@ class LocalStreamProxy:
             sid = "%08x" % ((self._seq * 2654435761) & 0xFFFFFFFF)
             self._items[sid] = {"url": url, "headers": dict(headers or {}),
                                 "size": int(size or 0), "refresh": refresh}
-            if len(self._items) > 96:      # 只保留最近的，防长时间运行内存涨
+            if len(self._items) > 96:
                 for k in list(self._items.keys())[:48]:
                     self._items.pop(k, None)
         return sid
-
-    def _total_size(self, it):
-        """上游总长：从 Range: bytes=0-0 的 Content-Range 里取"""
-        if it.get("size"):
-            return it["size"]
-        try:
-            h = dict(it["headers"])
-            h["Range"] = "bytes=0-0"
-            r = requests.get(it["url"], headers=h, stream=True, timeout=(8, 12))
-            m = re.search(r"/(\d+)\s*$", r.headers.get("Content-Range") or "")
-            if m:
-                it["size"] = int(m.group(1))
-            ct = r.headers.get("Content-Type")
-            if ct:
-                it["ctype"] = ct
-            try:
-                r.close()
-            except Exception:
-                pass
-        except Exception:
-            pass
-        return it.get("size") or 0
 
     @staticmethod
     def _parse_range(hdr, total):
@@ -649,114 +684,15 @@ class LocalStreamProxy:
             end = start
         return start, end
 
-    # ---------- 上游拉流 ----------
-    def _maybe_refresh(self, it):
-        """直链/cookie 失效时调用 refresh 回调换新的。并发拉块线程共用一把锁：
-        一个线程刷新期间其余线程等它刷完直接用新链，避免 96 个线程同时回源刷新"""
-        if not it.get("refresh"):
-            return False
-        lock = it.setdefault("_rlock", threading.Lock())
-        with lock:
-            if time.time() - it.get("_refreshed_at", 0) < 15:   # 刚刷新过（或别的线程刚试过）
-                return bool(it.get("url"))
-            it["_refreshed_at"] = time.time()
-            try:
-                url, headers = it["refresh"]() or ("", {})
-                if url:
-                    it["url"] = url
-                    it["headers"] = dict(headers or {})
-                    return True
-            except Exception:
-                pass
-            return False
-
-    def _fetch_block(self, sess, it, start, end):
-        """精确拉取一个 Range 块；短读重拉，错位响应和错误页绝不写入视频。
-        401/403/410/412 才刷新直链；429/503 做有界退避，避免几十条连接同时刷新重试。"""
-        sh = int(it.get("shift") or 0)      # PNG 伪装头：上游取流整体右移 sh 字节
-        want = end - start + 1
-        expected = start + sh
-        for attempt in range(3):
-            try:
-                h = dict(it["headers"])
-                h["Range"] = "bytes=%d-%d" % (expected, end + sh)
-                r = sess.get(it["url"], headers=h, stream=True, timeout=(10, 30))
-                status = r.status_code
-                if status in (429, 503):
-                    try:
-                        retry_after = int(r.headers.get("Retry-After") or 0)
-                    except Exception:
-                        retry_after = 0
-                    try:
-                        r.close()
-                    except Exception:
-                        pass
-                    if attempt < 2:
-                        time.sleep(min(5.0, max(0.5 * (attempt + 1), retry_after)))
-                        continue
-                    return b""
-                if status != 206:
-                    try:
-                        r.close()
-                    except Exception:
-                        pass
-                    if status in (401, 403, 410, 412) and self._maybe_refresh(it):
-                        continue
-                    return b""
-                # 必须确认服务端确实从请求偏移开始返回；200 全文件或错误 Content-Range
-                # 若直接写出，会造成 MKV/MP4 字节错位，表面能起播但后续必然损坏。
-                cr = r.headers.get("Content-Range") or ""
-                match = re.match(r"bytes\s+(\d+)-(\d+)/(\d+|\*)", cr, re.I)
-                if not match or int(match.group(1)) != expected:
-                    try:
-                        r.close()
-                    except Exception:
-                        pass
-                    return b""
-                buf, got = [], 0
-                for c in r.iter_content(65536):
-                    if not c:
-                        continue
-                    buf.append(c)
-                    got += len(c)
-                    if got >= want:
-                        break
-                try:
-                    r.close()
-                except Exception:
-                    pass
-                if got >= want:
-                    return b"".join(buf)[:want]
-            except Exception:
-                pass
-        return b""
-
-    def _sniff(self, it):
-        """拉文件头 512 字节嗅探【真实】格式，结果缓存进 item。
-        ★ 分享文件扩展名完全不可信（实测一个 29 集分享里同时存在：
-          .mkv→MP4、.mp4/.mp3→MKV，以及 PNG 伪装头+MP4 和 PNG 伪装头+MKV 两种防和谐文件）；
-          伪装头不剥掉，播放器按错位字节解封装，51 分钟的视频只显示 15 秒。
-        产出 it["shift"]（上游取流右移字节数）和 it["ctype"]（真实 Content-Type）"""
-        if "_sniffed" in it:
-            return
-        it["_sniffed"] = True
-        head = b""
-        try:
-            head = self._fetch_range(it, 0, 511) or b""
-        except Exception:
-            pass
-        it["shift"], it["ctype"] = self._sniff_head(head, it.get("url") or "")
-
     @staticmethod
     def _sniff_head(head, url):
-        """在文件头前 48 字节内定位真实容器签名（伪装头会顶掉 offset 0），
-        返回 (shift, ctype)：shift = 伪装头长度；靠前出现的签名优先"""
+        """在文件头前 48 字节内定位真实容器签名，返回 (shift, ctype)。"""
         shift, ctype = 0, ""
         if head:
-            i = head.find(b"\x1a\x45\xdf\xa3", 0, 48)          # EBML → MKV
-            j = head.find(b"ftyp", 0, 48)                     # MP4 box 类型（前 4 字节是 box size）
+            i = head.find(b"\x1a\x45\xdf\xa3", 0, 48)
+            j = head.find(b"ftyp", 0, 48)
             if j >= 4 and not (8 <= int.from_bytes(head[j - 4:j], "big") <= 64):
-                j = -1                                        # 伪 ftyp（box size 不合理）
+                j = -1
             if i >= 0 and (j < 4 or i <= j - 4):
                 shift, ctype = i, "video/x-matroska"
             elif j >= 4:
@@ -774,276 +710,890 @@ class LocalStreamProxy:
 
     @staticmethod
     def _ext_mime(url):
-        """扩展名兜底（仅在 magic 嗅不出来时用）"""
         ext = os.path.splitext((url or "").split("?")[0].lower())[1]
         return {".mp4": "video/mp4", ".mkv": "video/x-matroska", ".flv": "video/x-flv",
                 ".ts": "video/mp2t", ".m3u8": "application/vnd.apple.mpegurl",
                 ".avi": "video/x-msvideo", ".mov": "video/quicktime"}.get(ext, "video/mp4")
 
-    def _fetch_range(self, it, start, end):
-        """单连接拉一段（探测用）"""
-        sess = requests.Session()
+    # ---------- 阻塞回调（refresh / 偶尔的同步接口） ----------
+    def _maybe_refresh(self, it):
+        """直链/cookie 失效时调用 refresh 回调换新的；并发协程共用一把锁，
+        一个协程刷新期间其余协程等它刷完直接用新链。"""
+        if not it.get("refresh"):
+            return False
+        lock = it.setdefault("_rlock", threading.Lock())
+        with lock:
+            if time.time() - it.get("_refreshed_at", 0) < 15:
+                return bool(it.get("url"))
+            it["_refreshed_at"] = time.time()
+            try:
+                rv = it["refresh"]() or ("", {})
+                if isinstance(rv, dict):
+                    url, headers = rv.get("url") or "", rv.get("headers") or {}
+                elif isinstance(rv, (tuple, list)):
+                    url = rv[0] if rv else ""
+                    headers = rv[1] if len(rv) > 1 else {}
+                else:
+                    url, headers = rv, {}
+                if url:
+                    it["url"] = url
+                    it["headers"] = dict(headers or {})
+                    return True
+            except Exception:
+                pass
+            return False
+
+    # ---------- TLS ----------
+    def _ssl_context(self, verify=True):
+        if verify:
+            if self._ssl_ctx is None:
+                try:
+                    ctx = ssl.create_default_context()
+                except Exception:
+                    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+                try:
+                    ctx.set_alpn_protocols(["http/1.1"])
+                except Exception:
+                    pass
+                self._ssl_ctx = ctx
+            return self._ssl_ctx
+        if self._ssl_ctx_nv is None:
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            ctx.check_hostname = False
+            ctx.verify_mode = ssl.CERT_NONE
+            try:
+                ctx.set_alpn_protocols(["http/1.1"])
+            except Exception:
+                pass
+            self._ssl_ctx_nv = ctx
+        return self._ssl_ctx_nv
+
+    async def _a_open(self, scheme, host, port, timeout):
+        if scheme == "https":
+            try:
+                return await asyncio.wait_for(
+                    asyncio.open_connection(host, port, ssl=self._ssl_context(True),
+                                            server_hostname=host), timeout)
+            except ssl.SSLError:
+                return await asyncio.wait_for(
+                    asyncio.open_connection(host, port, ssl=self._ssl_context(False),
+                                            server_hostname=host), timeout)
+        return await asyncio.wait_for(asyncio.open_connection(host, port), timeout)
+
+    # ---------- 异步 HTTP/1.1 客户端（带连接复用） ----------
+    @staticmethod
+    def _a_build_request(url, hdrs):
+        u = urllib.parse.urlsplit(url)
+        host = u.hostname or ""
+        port = u.port or (443 if (u.scheme or "").lower() == "https" else 80)
+        target = (u.path or "/") + (("?" + u.query) if u.query else "")
+        if (u.scheme or "").lower() == "https" and port == 443:
+            hosthdr = host
+        elif (u.scheme or "").lower() == "http" and port == 80:
+            hosthdr = host
+        else:
+            hosthdr = "%s:%d" % (host, port)
+        lines = ["GET %s HTTP/1.1" % target, "Host: %s" % hosthdr]
+        lower = set()
+        for k, v in (hdrs or {}).items():
+            if str(k).lower() == "host":
+                continue
+            lower.add(str(k).lower())
+            lines.append("%s: %s" % (k, v))
+        if "accept-encoding" not in lower:
+            lines.append("Accept-Encoding: identity")
+        lines.append("Connection: keep-alive")
+        return ("\r\n".join(lines) + "\r\n\r\n").encode("latin-1")
+
+    @staticmethod
+    async def _a_read_head(reader, timeout):
+        raw = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), timeout)
+        lines = raw[:-4].split(b"\r\n")
+        first = lines[0].split(b" ", 2)
         try:
-            sess.trust_env = False
+            status = int(first[1])
+        except Exception:
+            raise IOError("bad status line")
+        rh = {}
+        for ln in lines[1:]:
+            i = ln.find(b":")
+            if i <= 0:
+                continue
+            rh[ln[:i].decode("latin-1").strip().lower()] = ln[i + 1:].decode("latin-1").strip()
+        return status, rh
+
+    @staticmethod
+    async def _a_read_body(reader, rh, want, timeout):
+        """按 Content-Length / chunked 读响应体。返回 (body, clean)
+        clean=True 表示整条响应体已读尽，连接可以复用。"""
+        te = (rh.get("transfer-encoding") or "").lower()
+        if "chunked" in te:
+            buf = bytearray()
+            clean = False
+            try:
+                while True:
+                    line = await asyncio.wait_for(reader.readline(), timeout)
+                    if not line:
+                        break
+                    seg = line.split(b";", 1)[0].strip()
+                    try:
+                        n = int(seg, 16)
+                    except Exception:
+                        break
+                    if n == 0:
+                        await asyncio.wait_for(reader.readline(), timeout)
+                        clean = True
+                        break
+                    chunk = await asyncio.wait_for(reader.readexactly(n), timeout)
+                    buf.extend(chunk)
+                    await asyncio.wait_for(reader.readline(), timeout)
+                    if want is not None and len(buf) >= want:
+                        clean = False
+                        break
+            except Exception:
+                clean = False
+            return (bytes(buf[:want]) if want is not None else bytes(buf)), clean
+        cl_raw = rh.get("content-length")
+        try:
+            cl = int(cl_raw) if cl_raw is not None else None
+        except Exception:
+            cl = None
+        if cl is None:
+            buf = bytearray()
+            while True:
+                chunk = await asyncio.wait_for(reader.read(65536), timeout)
+                if not chunk:
+                    break
+                buf.extend(chunk)
+                if want is not None and len(buf) >= want:
+                    break
+            return (bytes(buf[:want]) if want is not None else bytes(buf)), False
+        take = cl if want is None else min(cl, want)
+        buf = bytearray()
+        while len(buf) < take:
+            chunk = await asyncio.wait_for(reader.read(min(65536, take - len(buf))), timeout)
+            if not chunk:
+                break
+            buf.extend(chunk)
+        clean = (len(buf) == cl and take == cl)
+        return (bytes(buf[:want]) if want is not None else bytes(buf)), clean
+
+    async def _a_http(self, url, hdrs, want=None, conn=None,
+                    connect_timeout=10.0, read_timeout=30.0, follow=3):
+        """一次异步 HTTP GET（可带 Range）。返回 (status, resp_headers, body, conn)。
+        want 给定时只读这么多字节（206 块拉取）；None 读完整响应体。"""
+        for _ in range(follow + 1):
+            u = urllib.parse.urlsplit(url)
+            scheme = (u.scheme or "http").lower()
+            host = u.hostname or ""
+            if not host:
+                raise IOError("bad url")
+            port = u.port or (443 if scheme == "https" else 80)
+            key = (scheme, host, port)
+            if conn is not None and (conn.key != key or not conn.alive()):
+                conn.close()
+                conn = None
+            if conn is None:
+                reader, writer = await self._a_open(scheme, host, port, connect_timeout)
+                conn = _AioConn(reader, writer, key)
+            req = self._a_build_request(url, hdrs)
+            try:
+                conn.writer.write(req)
+                await conn.writer.drain()
+                status, rh = await self._a_read_head(conn.reader, read_timeout)
+            except Exception:
+                conn.close()
+                conn = None
+                raise
+            if status in (301, 302, 303, 307, 308):
+                loc = rh.get("location") or ""
+                conn.close()
+                conn = None
+                if not loc:
+                    raise IOError("redirect without Location")
+                url = urllib.parse.urljoin(url, loc)
+                continue
+            if status not in (200, 206):
+                conn.close()
+                conn = None
+                return status, rh, b"", None
+            body, clean = await self._a_read_body(conn.reader, rh, want, read_timeout)
+            if not clean:
+                conn.close()
+                conn = None
+            return status, rh, body, conn
+        raise IOError("too many redirects")
+
+    async def _a_fetch_block(self, conn, it, start, end):
+        """拉一个 Range 块；返回 (data, conn)。短读/错位响应绝不写入。"""
+        sh = int(it.get("shift") or 0)
+        want = end - start + 1
+        expected = start + sh
+        for attempt in range(3):
+            try:
+                hdrs = dict(it.get("headers") or {})
+                hdrs["Range"] = "bytes=%d-%d" % (expected, end + sh)
+                status, rh, body, conn = await self._a_http(
+                    it.get("url") or "", hdrs, want=want, conn=conn)
+                if status in (429, 503):
+                    wait_s = 0.5 * (attempt + 1)
+                    try:
+                        ra = float(rh.get("retry-after") or 0)
+                        if ra > 0:
+                            wait_s = min(5.0, max(wait_s, ra))
+                    except Exception:
+                        pass
+                    if attempt < 2:
+                        await asyncio.sleep(wait_s)
+                        continue
+                    return b"", conn
+                if status != 206:
+                    if status in (401, 403, 410, 412):
+                        ok = await self._a_maybe_refresh(it)
+                        if ok:
+                            continue
+                    return b"", conn
+                cr = rh.get("content-range") or ""
+                m = re.match(r"bytes\s+(\d+)-(\d+)/(\d+|\*)", cr, re.I)
+                if not m or int(m.group(1)) != expected:
+                    return b"", conn
+                if len(body) >= want:
+                    return body[:want], conn
+            except Exception:
+                if conn is not None:
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
+                    conn = None
+        return b"", conn
+
+    async def _a_maybe_refresh(self, it):
+        if not it.get("refresh"):
+            return False
+        try:
+            loop = asyncio.get_running_loop()
+            return bool(await loop.run_in_executor(None, self._maybe_refresh, it))
+        except Exception:
+            return False
+
+    async def _a_fetch_once(self, it, start, end):
+        conn = None
+        try:
+            data, conn = await self._a_fetch_block(conn, it, start, end)
+            return data
+        finally:
+            if conn is not None:
+                conn.close()
+
+    async def _a_sniff(self, it):
+        if "_sniffed" in it:
+            return
+        it["_sniffed"] = True
+        head = b""
+        try:
+            head = await self._a_fetch_once(it, 0, 511) or b""
         except Exception:
             pass
+        it["shift"], it["ctype"] = self._sniff_head(head, it.get("url") or "")
+
+    async def _a_total_size(self, it):
+        if it.get("size"):
+            return it["size"]
         try:
-            return self._fetch_block(sess, it, start, end)
+            hdrs = dict(it.get("headers") or {})
+            hdrs["Range"] = "bytes=0-0"
+            status, rh, body, conn = await self._a_http(
+                it.get("url") or "", hdrs, want=1, connect_timeout=8.0, read_timeout=12.0)
+            if conn is not None:
+                conn.close()
+            m = re.search(r"/(\d+)\s*$", rh.get("content-range") or "")
+            if m:
+                it["size"] = int(m.group(1))
+            ct = rh.get("content-type")
+            if ct:
+                it["ctype"] = ct
+        except Exception:
+            pass
+        return it.get("size") or 0
+
+    # ---------- 本地 HTTP 服务 ----------
+    @staticmethod
+    async def _a_send(writer, status, headers=None, body=b"", keep=True):
+        hdrs = dict(headers or {})
+        keys = {str(k).lower() for k in hdrs}
+        if "content-length" not in keys:
+            hdrs["Content-Length"] = str(len(body))
+        hdrs["Connection"] = "keep-alive" if keep else "close"
+        lines = ["HTTP/1.1 %d %s" % (status, _HTTP_TEXT.get(status, "OK"))]
+        for k, v in hdrs.items():
+            lines.append("%s: %s" % (k, v))
+        writer.write(("\r\n".join(lines) + "\r\n\r\n").encode("latin-1"))
+        if body:
+            writer.write(body)
+        await writer.drain()
+
+    async def _a_on_client(self, reader, writer):
+        try:
+            while True:
+                try:
+                    line = await asyncio.wait_for(reader.readline(), 60.0)
+                except Exception:
+                    break
+                if not line:
+                    break
+                parts = line.decode("latin-1").split()
+                if len(parts) < 2:
+                    break
+                method = parts[0].upper()
+                path = parts[1]
+                hdrs = {}
+                while True:
+                    try:
+                        hline = await asyncio.wait_for(reader.readline(), 60.0)
+                    except Exception:
+                        hline = b""
+                    if hline in (b"\r\n", b"\n", b""):
+                        break
+                    k, _sep, v = hline.decode("latin-1").partition(":")
+                    hdrs[k.strip().lower()] = v.strip()
+                keep = hdrs.get("connection", "").lower() != "close"
+                try:
+                    await self._a_route(method, path, hdrs, writer, keep)
+                except Exception:
+                    pass
+                if not keep:
+                    break
         finally:
             try:
-                sess.close()
+                writer.close()
             except Exception:
                 pass
 
-    @staticmethod
-    def _cache_get(it, idx):
-        """读取一个全局对齐块；缓存由同一分享文件的所有 Range 请求共享。"""
-        lock = it.setdefault("_cache_lock", threading.Lock())
-        cache = it.setdefault("_cache", {})
-        with lock:
-            data = cache.get(idx)
-            if data is not None:
-                cache.pop(idx, None)
-                cache[idx] = data       # 最近使用，LRU 队尾
-            return data
-
-    def _cache_put(self, it, idx, data):
-        """保存未消费预读块；即使播放器已断开也保留给下一次 Range 请求。"""
-        if not data or idx < int(it.get("_played_upto") or 0):
-            return             # 迟到的旧请求响应不得把已播放块重新塞回缓存
-        lock = it.setdefault("_cache_lock", threading.Lock())
-        cache = it.setdefault("_cache", {})
-        limit = int(getattr(self, "cache", 64 * 1024 * 1024) or 0)
-        if limit < len(data):
+    async def _a_route(self, method, path, headers, writer, keep):
+        p = (path or "/").split("?")[0].strip("/")
+        parts = p.split("/")
+        if len(parts) == 2 and parts[0] == "h":
+            await self._a_hls_playlist(parts[1], writer, method, keep)
             return
-        with lock:
-            if idx in cache:
+        if len(parts) == 3 and parts[0] == "hs":
+            try:
+                idx = int(parts[2])
+            except Exception:
+                idx = -1
+            if idx < 0:
+                await self._a_send(writer, 404, None, b"", keep)
                 return
-            cache[idx] = data
-            it["_cache_bytes"] = int(it.get("_cache_bytes") or 0) + len(data)
-            while it["_cache_bytes"] > limit and len(cache) > 1:
-                oldest = next(iter(cache))  # dict 保持插入顺序，淘汰最久未使用的块
-                old = cache.pop(oldest)
-                it["_cache_bytes"] -= len(old)
+            await self._a_hls_segment(parts[1], idx, writer, method, keep)
+            return
+        if len(parts) != 2 or parts[0] not in ("s", "probe"):
+            await self._a_send(writer, 404, None, b"", keep)
+            return
+        mode, sid = parts
+        with self._lock:
+            it = self._items.get(sid)
+        if not it:
+            await self._a_send(writer, 404, None, b"", keep)
+            return
+        if mode == "probe":
+            body = b""
+            try:
+                body = await self._a_fetch_once(it, 0, 255)
+            except Exception:
+                body = b""
+            await self._a_send(writer, 200 if body else 502,
+                               {"Content-Type": "application/octet-stream"}, body, keep)
+            return
+        sent = False
+        try:
+            await self._a_sniff(it)
+            total = (await self._a_total_size(it)) - int(it.get("shift") or 0)
+            if total <= 0:
+                await self._a_send(writer, 502, None, b"", keep)
+                return
+            start, end = self._parse_range(headers.get("range"), total)
+            length = end - start + 1
+            has_range = bool(headers.get("range"))
+            out = {"Content-Type": it.get("ctype") or self._ext_mime(it.get("url") or ""),
+                   "Accept-Ranges": "bytes", "Content-Length": str(length)}
+            if has_range:
+                out["Content-Range"] = "bytes %d-%d/%d" % (start, end, total)
+            await self._a_send(writer, 206 if has_range else 200, out, b"", keep)
+            sent = True
+            if method == "HEAD":
+                return
+            await self._a_pump(it, writer, start, end, total)
+        except Exception:
+            if sent:
+                # 响应头已经发出去，再补 500 会把错误页塞进视频流 —— 只能断连接
+                return
+            try:
+                await self._a_send(writer, 500, None, b"", keep)
+            except Exception:
+                pass
 
-    @staticmethod
-    def _cache_drop(it, idx):
-        """只有完整写给播放器后才删除；断开时未消费数据仍可复用。"""
-        lock = it.setdefault("_cache_lock", threading.Lock())
-        cache = it.setdefault("_cache", {})
-        with lock:
-            data = cache.pop(idx, None)
-            if data is not None:
-                it["_cache_bytes"] = max(0, int(it.get("_cache_bytes") or 0) - len(data))
-                it["_played_upto"] = max(int(it.get("_played_upto") or 0), idx + 1)
-
-    def _pump(self, it, wfile, start, end):
-        """共享队列动态取块 + 有序输出 + 慢块补拉 + 跨 Range 请求预读复用。
-
-        所有任务按文件绝对位置对齐到 64KiB 全局块。Exo 播一段就断开时，未消费的
-        预读块继续留在该文件的 LRU 缓存里；下一次从任意偏移续播可直接命中，不再重新下载。
-        """
+    # ---------- 直链并行泵（协程版） ----------
+    async def _a_pump(self, it, writer, start, end, total):
         W = max(1, min(int(self.thread or 96), 128))
         B = max(32768, int(self.block or 65536))
-        prefetch = W * max(1, min(8, int(getattr(self, "readahead", 8) or 8)))
+        readahead = max(1, min(8, int(getattr(self, "readahead", 8) or 8)))
+        prefetch = max(2, min(W * readahead, RELAY_WINDOW_BYTES // B))
         hedge_after = max(0.8, float(getattr(self, "hedge_after", 1.5) or 1.5))
         max_rescue = max(1, min(8, int(getattr(self, "max_rescue", 4) or 4)))
-        logical_total = max(0, self._total_size(it) - int(it.get("shift") or 0))
+        logical_total = max(0, int(total))
         first_block = start // B
         last_block = end // B
         nblocks = last_block - first_block + 1
         if nblocks <= 0 or logical_total <= 0:
             return
-        cond = threading.Condition()
-        done = {}                   # 当前请求的局部块号 -> 成功/失败
-        active = {}                 # 局部块号 -> running / started / retried
-        state = {"next": 0, "claim": 0, "stop": False, "client_gone": False,
-                 "rescues": 0, "cond": cond}
-        # 新 Range 请求到来时停止旧位置的后台预读；已经完成的块仍留在共享缓存。
-        pump_lock = it.setdefault("_cache_lock", threading.Lock())
-        with pump_lock:
-            previous = it.get("_pump_state")
-            it["_pump_state"] = state
-            played_upto = int(it.get("_played_upto") or 0)
-            # MKV/MP4 解封装会自动读文件尾索引再回到前面，并非用户拖动。
-            # 回退读取必须重置旧高水位，否则当前新块会被 _cache_put 当成旧块拒收而断流。
-            it["_played_upto"] = first_block if first_block < played_upto else played_upto
-            cache = it.setdefault("_cache", {})
-            for old_idx in [k for k in cache if k < it["_played_upto"]]:
-                old = cache.pop(old_idx)
-                it["_cache_bytes"] = max(0, int(it.get("_cache_bytes") or 0) - len(old))
-        if previous is not None:
-            with previous["cond"]:
-                previous["stop"] = True
-                previous["cond"].notify_all()
+        lock = asyncio.Lock()
+        wcond = asyncio.Condition(lock)   # 拉块协程等"窗口腾出槽位 / 可以补拉"
+        rcond = asyncio.Condition(lock)   # 交付端等"下一块就绪"
+        stop_ev = asyncio.Event()
+        done = {}
+        ready = {}
+        active = {}
+        state = {"next": 0, "claim": 0, "rescues": 0, "stop": stop_ev,
+                 "writer": writer}
+        prev = it.get("_pump_state")
+        it["_pump_state"] = state
+        if prev is not None and prev.get("stop") is not None:
+            try:
+                prev["stop"].set()
+            except Exception:
+                pass
+            # 同一个文件来了新的 Range：旧泵停掉，并且**立刻断开那条旧连接**。
+            # 只停泵不断连接的话，旧请求已经收到 206+Content-Length，却再也等不到
+            # 后续字节，播放器要挂到读超时才报错；断开让它马上收到 EOF 重试。
+            pw = prev.get("writer")
+            if pw is not None and pw is not writer:
+                try:
+                    pw.close()
+                except Exception:
+                    pass
 
         def claim_task():
-            """必须在 cond 内调用；返回 (局部块号, 是否补拉)，无任务返回 None。"""
             now = time.monotonic()
             while state["claim"] < nblocks and state["claim"] < state["next"] + prefetch:
                 idx = state["claim"]
                 state["claim"] += 1
-                if self._cache_get(it, first_block + idx) is not None:
-                    done[idx] = True
-                    continue
                 active[idx] = {"running": 1, "started": now, "retried": False}
                 return idx, False
             if state["rescues"] < max_rescue:
-                candidates = [idx for idx, meta in active.items()
-                              if idx >= state["next"] and idx not in done
-                              and not meta["retried"]
-                              and now - meta["started"] >= hedge_after]
-                if candidates:
-                    idx = min(candidates)
-                    meta = active[idx]
-                    meta["retried"] = True
-                    meta["running"] += 1
+                cands = [i for i, m in active.items()
+                         if i >= state["next"] and i not in done
+                         and not m["retried"] and now - m["started"] >= hedge_after]
+                if cands:
+                    i = min(cands)
+                    m = active[i]
+                    m["retried"] = True
+                    m["running"] += 1
                     state["rescues"] += 1
-                    return idx, True
+                    return i, True
             return None
 
-        def worker():
-            sess = None
-            try:
-                sess = requests.Session()
-                sess.trust_env = False
-            except Exception:
-                sess = None
+        async def worker():
+            conn = None
             try:
                 while True:
                     task = None
-                    with cond:
-                        while not state["stop"]:
+                    async with wcond:
+                        while not stop_ev.is_set():
                             task = claim_task()
                             if task is not None:
                                 break
-                            if not active and (state["claim"] >= nblocks or
-                                               (state["client_gone"] and
-                                                state["claim"] >= state["next"] + prefetch)):
+                            if not active and state["claim"] >= nblocks:
                                 return
-                            cond.wait(0.2)
-                        if state["stop"] or task is None:
+                            try:
+                                await asyncio.wait_for(wcond.wait(), 0.2)
+                            except asyncio.TimeoutError:
+                                pass
+                        if stop_ev.is_set() or task is None:
                             return
                     idx, rescued = task
-                    global_idx = first_block + idx
-                    s = global_idx * B
+                    gi = first_block + idx
+                    s = gi * B
                     e = min(logical_total - 1, s + B - 1)
-                    data = self._fetch_block(sess, it, s, e) if sess is not None else b""
-                    if data:
-                        self._cache_put(it, global_idx, data)
-                    with cond:
+                    data, conn = await self._a_fetch_block(conn, it, s, e)
+                    async with wcond:
                         if rescued:
                             state["rescues"] = max(0, state["rescues"] - 1)
-                        meta = active.get(idx)
-                        if meta is not None:
-                            meta["running"] = max(0, meta["running"] - 1)
+                        m = active.get(idx)
+                        if m is not None:
+                            m["running"] = max(0, m["running"] - 1)
                         if idx not in done:
                             if data:
-                                done[idx] = True        # 原请求与补拉谁先到就用谁
+                                done[idx] = True
+                                ready[idx] = data
                                 active.pop(idx, None)
-                            elif meta is not None and meta["running"] <= 0:
+                            elif m is not None and m["running"] <= 0:
                                 done[idx] = False
                                 active.pop(idx, None)
-                        cond.notify_all()
+                        # ★ 只唤醒该醒的那一个：交付端在等的那块到货 → 叫它；
+                        # 其余只放一个空闲协程去看还能不能领新块/补拉。
+                        # 旧写法每完成一块就 notify_all 唤醒全部 96 个协程，
+                        # 10GB 长流 = 16 万块 × 96 次唤醒，白烧掉一个核的调度。
+                        if idx == state["next"]:
+                            rcond.notify()
+                        wcond.notify(1)
+            except asyncio.CancelledError:
+                pass
             finally:
-                try:
-                    if sess is not None:
-                        sess.close()
-                except Exception:
-                    pass
+                if conn is not None:
+                    conn.close()
 
-        for _ in range(min(W, nblocks)):
-            threading.Thread(target=worker, daemon=True).start()
+        tasks = [asyncio.ensure_future(worker()) for _ in range(min(W, nblocks))]
+        wrote = 0
         try:
             while True:
                 data = None
-                with cond:
-                    while state["next"] < nblocks and not state["stop"]:
-                        data = self._cache_get(it, first_block + state["next"])
-                        if data is not None or state["next"] in done:
+                idx = -1
+                async with rcond:
+                    while state["next"] < nblocks and not stop_ev.is_set():
+                        if state["next"] in ready or state["next"] in done:
                             break
-                        cond.wait(0.3)
-                    if state["stop"] or state["next"] >= nblocks:
+                        try:
+                            await asyncio.wait_for(rcond.wait(), 0.3)
+                        except asyncio.TimeoutError:
+                            pass
+                    if stop_ev.is_set() or state["next"] >= nblocks:
                         break
                     idx = state["next"]
-                    if data is None:
-                        break               # 所有尝试失败，不能写入错位数据
+                    if idx not in ready:
+                        break
+                    data = ready.pop(idx, None)
                     state["next"] = idx + 1
-                    cond.notify_all()
-                global_idx = first_block + idx
-                block_start = global_idx * B
-                out_start = max(start, block_start)
-                out_end = min(end, block_start + len(data) - 1)
-                if out_end < out_start:
+                    wcond.notify(1)      # 窗口滑了一格 → 放一个协程去领下一块
+                if data is None:
                     break
-                wfile.write(data[out_start - block_start:out_end - block_start + 1])
-                wfile.flush()
-                self._cache_drop(it, global_idx)
+                gi = first_block + idx
+                bs = gi * B
+                o0 = max(start, bs)
+                o1 = min(end, bs + len(data) - 1)
+                if o1 < o0:
+                    break
+                writer.write(data[o0 - bs:o1 - bs + 1])
+                wrote += o1 - o0 + 1
+                await writer.drain()
         except Exception:
             pass
         finally:
-            with cond:
-                if state["next"] >= nblocks:
-                    state["stop"] = True
-                else:
-                    # 播放器断开不等于任务作废：在原地继续补齐当前有界预读窗口，
-                    # 供下一次 Range 直接命中；新请求/拖动会由上面的 previous.stop 取消。
-                    state["client_gone"] = True
-                cond.notify_all()
-
-    # ---------- 请求处理 ----------
-    def _handle(self, handler):
-        try:
-            path = handler.path.split("?")[0].strip("/")
-            parts = path.split("/")
-            if len(parts) != 2 or parts[0] not in ("s", "probe"):
-                handler.send_response(404)
-                handler.send_header("Content-Length", "0")
-                handler.end_headers()
-                return
-            mode, sid = parts
-            with self._lock:
-                it = self._items.get(sid)
-            if not it:
-                handler.send_response(404)
-                handler.send_header("Content-Length", "0")
-                handler.end_headers()
-                return
-            if mode == "probe":      # 连通性自检（只拉 256B，验证上游+代理都通；大了白等起播）
-                body = self._fetch_range(it, 0, 255)
-                handler.send_response(200 if body else 502)
-                handler.send_header("Content-Type", "application/octet-stream")
-                handler.send_header("Content-Length", str(len(body)))
-                handler.end_headers()
-                if body:
-                    handler.wfile.write(body)
-                return
-            self._sniff(it)      # 真实格式 + PNG 伪装头偏移（扩展名不可信）
-            total = self._total_size(it) - int(it.get("shift") or 0)
-            if total <= 0:
-                handler.send_response(502)
-                handler.send_header("Content-Length", "0")
-                handler.end_headers()
-                return
-            start, end = self._parse_range(handler.headers.get("Range"), total)
-            length = end - start + 1
-            has_range = bool(handler.headers.get("Range"))
-            handler.send_response(206 if has_range else 200)
-            handler.send_header("Content-Type", it.get("ctype") or self._ext_mime(it.get("url") or ""))
-            handler.send_header("Accept-Ranges", "bytes")
-            handler.send_header("Content-Length", str(length))
-            if has_range:
-                handler.send_header("Content-Range", "bytes %d-%d/%d" % (start, end, total))
-            handler.end_headers()
-            self._pump(it, handler.wfile, start, end)
-        except Exception:
+            stop_ev.set()
+            if wrote < (end - start + 1):
+                # 少交付（拉块失败/被取消/客户端断开）：响应头已经承诺了 Content-Length，
+                # 后面永远补不齐。宁可立刻断连接让播放器立刻重试，也不能让它挂到读超时。
+                try:
+                    writer.close()
+                except Exception:
+                    pass
+            for t in tasks:
+                if not t.done():
+                    t.cancel()
             try:
-                handler.send_response(500)
-                handler.send_header("Content-Length", "0")
-                handler.end_headers()
+                await asyncio.gather(*tasks, return_exceptions=True)
+            except Exception:
+                pass
+            ready.clear()
+
+    # ---------- HLS 中继 ----------
+    async def _a_hls_get(self, url, headers=None, timeout=15):
+        status, rh, body, conn = await self._a_http(
+            url, dict(headers or {}), want=None, connect_timeout=8.0, read_timeout=timeout)
+        if conn is not None:
+            conn.close()
+        if status not in (200, 206):
+            raise IOError("upstream %s" % status)
+        return body
+
+    @staticmethod
+    def _hls_parse(text, base=""):
+        segs = []
+        tags = []
+        dur = 0.0
+        complete = False
+        target = 0
+        for raw in (text or "").splitlines():
+            line = raw.strip()
+            if not line:
+                continue
+            if line.startswith("#EXT-X-ENDLIST"):
+                complete = True
+                continue
+            if line.startswith("#EXT-X-TARGETDURATION:"):
+                try:
+                    target = max(target, int(float(line.split(":", 1)[1].strip())))
+                except Exception:
+                    pass
+                continue
+            if line.startswith("#EXTINF:"):
+                try:
+                    dur = float(line.split(":", 1)[1].split(",", 1)[0].strip())
+                except Exception:
+                    dur = 0.0
+                continue
+            if line.startswith("#"):
+                if line.startswith("#EXT-X-DISCONTINUITY"):
+                    tags.append(line)
+                continue
+            segs.append({"url": urljoin(base, line) if base else line,
+                         "dur": dur, "tags": list(tags)})
+            tags = []
+            dur = 0.0
+        if not target and segs:
+            target = int(max(s["dur"] for s in segs) + 0.999)
+        return segs, complete, max(1, target)
+
+    @staticmethod
+    def _hls_get(url, headers=None, timeout=15):
+        """同步版（给 Spider 在普通线程里探活用的），内部仍走 requests。"""
+        r = requests.get(url, headers=dict(headers or {}), timeout=(8, timeout))
+        if r.status_code not in (200, 206):
+            raise IOError("upstream %s" % r.status_code)
+        return r.content
+
+    def register_hls(self, url, headers=None, refresh=None):
+        if not url or not self._ensure_server():
+            return ""
+        try:
+            fut = asyncio.run_coroutine_threadsafe(
+                self._a_register_hls(url, headers, refresh), self._loop)
+            return fut.result(timeout=20)
+        except Exception:
+            return ""
+
+    async def _a_register_hls(self, url, headers, refresh):
+        with self._lock:
+            self._seq += 1
+            sid = "%08x" % ((self._seq * 2654435761) & 0xFFFFFFFF)
+            it = {"url": url, "headers": dict(headers or {}), "refresh": refresh,
+                  "segments": [], "complete": False, "target": 6,
+                  "buffer": {}, "inflight": set(), "cursor": 0,
+                  "cond": asyncio.Condition(), "stop": False,
+                  "stop_ev": asyncio.Event(),
+                  "born": time.time(), "last": time.time(), "task": None}
+            self._hls_items[sid] = it
+            while len(self._hls_items) > HLS_RELAY_MAX_ITEMS:
+                _old = min(self._hls_items.keys(),
+                           key=lambda k: self._hls_items[k].get("last", 0))
+                if _old == sid:
+                    break
+                self._hls_drop(_old)
+        try:
+            await self._a_hls_poll(it)
+        except Exception:
+            pass
+        it["task"] = asyncio.ensure_future(self._a_hls_pump(sid))
+        return sid
+
+    def _hls_drop(self, sid):
+        it = self._hls_items.pop(sid, None)
+        if not it:
+            return
+        it["stop"] = True
+        try:
+            it["stop_ev"].set()
+        except Exception:
+            pass
+        try:
+            it["buffer"].clear()
+        except Exception:
+            pass
+        t = it.get("task")
+        if t is not None:
+            try:
+                t.cancel()
             except Exception:
                 pass
 
+    async def _a_hls_poll(self, it):
+        text = b""
+        try:
+            text = await self._a_hls_get(it["url"], it["headers"], 15)
+        except Exception:
+            text = b""
+        if not text:
+            fn = it.get("refresh")
+            if fn:
+                try:
+                    rv = await asyncio.get_running_loop().run_in_executor(None, fn)
+                    if isinstance(rv, dict):
+                        nu = rv.get("url") or ""
+                        nh = rv.get("headers") or {}
+                    elif isinstance(rv, (tuple, list)):
+                        nu = rv[0] if rv else ""
+                        nh = rv[1] if len(rv) > 1 else {}
+                    else:
+                        nu, nh = rv or "", {}
+                    if nu:
+                        it["url"] = nu
+                        it["headers"] = dict(nh or {})
+                except Exception:
+                    pass
+                try:
+                    text = await self._a_hls_get(it["url"], it["headers"], 15)
+                except Exception:
+                    text = b""
+        if not text:
+            return False
+        segs, complete, target = self._hls_parse(
+            text.decode("utf-8", "replace"), it.get("url") or "")
+        async with it["cond"]:
+            it["segments"] = segs
+            it["complete"] = complete
+            it["target"] = max(int(it.get("target") or 1), target)
+            it["cond"].notify_all()
+        await self._a_hls_prefetch(it)
+        return True
+
+    async def _a_hls_pump(self, sid):
+        try:
+            while True:
+                it = self._hls_items.get(sid)
+                if not it or it.get("stop"):
+                    break
+                try:
+                    await self._a_hls_poll(it)
+                except Exception:
+                    pass
+                await asyncio.sleep(HLS_RELAY_POLL_S)
+        except asyncio.CancelledError:
+            pass
+
+    async def _a_hls_prefetch(self, it):
+        async with it["cond"]:
+            segs = it["segments"]
+            cursor = int(it.get("cursor") or 0)
+            want = []
+            _avg = int(it.get("avg_seg") or 0)
+            _bytes = 0
+            for i in range(len(segs)):
+                if i in it["buffer"] or i in it["inflight"]:
+                    continue
+                if i < cursor:
+                    continue
+                if i >= cursor + HLS_RELAY_PREFETCH:
+                    break
+                if _avg and _bytes + _avg * 5 // 4 > HLS_RELAY_PREFETCH_BYTES:
+                    break
+                want.append(i)
+                _bytes += _avg or HLS_RELAY_PREFETCH_BYTES
+            for i in want:
+                it["inflight"].add(i)
+        for i in want:
+            if it.get("stop"):
+                return
+            asyncio.ensure_future(self._a_hls_fetch_seg(it, i))
+
+    async def _a_hls_fetch_seg(self, it, idx):
+        try:
+            async with it["cond"]:
+                segs = it["segments"]
+            if idx >= len(segs):
+                return
+            data = b""
+            try:
+                data = await self._a_hls_get(segs[idx]["url"], it["headers"], 20)
+            except Exception:
+                data = b""
+            async with it["cond"]:
+                it["inflight"].discard(idx)
+                if data:
+                    if idx >= int(it.get("cursor") or 0) - 1:
+                        it["buffer"][idx] = data
+                    _n = int(it.get("seg_n") or 0) + 1
+                    _b = int(it.get("seg_b") or 0) + len(data)
+                    it["seg_n"] = _n
+                    it["seg_b"] = _b
+                    it["avg_seg"] = int(_b / max(_n, 1))
+                it["cond"].notify_all()
+        except asyncio.CancelledError:
+            pass
+        except Exception:
+            try:
+                async with it["cond"]:
+                    it["inflight"].discard(idx)
+            except Exception:
+                pass
+
+    async def _a_hls_playlist(self, sid, writer, method="GET", keep=True):
+        it = self._hls_items.get(sid)
+        if not it:
+            await self._a_send(writer, 404, None, b"", keep)
+            return
+        it["last"] = time.time()
+        async with it["cond"]:
+            segs = list(it["segments"])
+            complete = bool(it.get("complete"))
+            target = int(it.get("target") or 1)
+        lines = ["#EXTM3U", "#EXT-X-TARGETDURATION:%d" % max(1, target),
+                 "#EXT-X-MEDIA-SEQUENCE:0"]
+        for i, s in enumerate(segs):
+            for t in (s.get("tags") or ()):
+                lines.append(t)
+            lines.append("#EXTINF:%.3f," % float(s.get("dur") or 0.0))
+            lines.append("%s/hs/%s/%d" % (self.base_url(), sid, i))
+        if complete:
+            lines.append("#EXT-X-ENDLIST")
+        body = ("\n".join(lines) + "\n").encode("utf-8")
+        hdrs = {"Content-Type": "application/vnd.apple.mpegurl", "Cache-Control": "no-store"}
+        if method == "HEAD":
+            h2 = dict(hdrs)
+            h2["Content-Length"] = str(len(body))
+            await self._a_send(writer, 200, h2, b"", keep)
+        else:
+            await self._a_send(writer, 200, hdrs, body, keep)
+
+    async def _a_hls_segment(self, sid, idx, writer, method="GET", keep=True):
+        it = self._hls_items.get(sid)
+        if not it:
+            await self._a_send(writer, 404, None, b"", keep)
+            return
+        it["last"] = time.time()
+        data = None
+        _need_refill = False
+        async with it["cond"]:
+            _reach = int(it.get("cursor") or 0) + HLS_RELAY_PREFETCH - 1
+        deadline = time.time() + (HLS_RELAY_WAIT_S if idx <= _reach else 0.0)
+        while True:
+            async with it["cond"]:
+                if idx in it["buffer"]:
+                    data = it["buffer"].pop(idx)
+                    it["cursor"] = max(int(it.get("cursor") or 0), idx + 1)
+                    _need_refill = True
+                    break
+                if it.get("stop") or time.time() >= deadline:
+                    break
+                remaining = deadline - time.time()
+                try:
+                    await asyncio.wait_for(it["cond"].wait(), max(0.05, min(0.2, remaining)))
+                except asyncio.TimeoutError:
+                    pass
+        if data is None:
+            try:
+                async with it["cond"]:
+                    segs = it["segments"]
+                if idx < len(segs):
+                    data = await self._a_hls_get(segs[idx]["url"], it["headers"], 20)
+            except Exception:
+                data = None
+            if data:
+                async with it["cond"]:
+                    it["cursor"] = max(int(it.get("cursor") or 0), idx + 1)
+        if _need_refill:
+            try:
+                await self._a_hls_prefetch(it)
+            except Exception:
+                pass
+        if not data:
+            await self._a_send(writer, 502, None, b"", keep)
+            return
+        hdrs = {"Content-Type": "video/mp2t", "Cache-Control": "no-store"}
+        if method == "HEAD":
+            h2 = dict(hdrs)
+            h2["Content-Length"] = str(len(data))
+            await self._a_send(writer, 200, h2, b"", keep)
+        else:
+            await self._a_send(writer, 200, hdrs, data, keep)
 
 # ===================== 新增：免登直链三引擎（小飞机 / 蓝奏云 / 移动云盘） =====================
 # 说明：本段为【新增代码】，不修改任何原有逻辑。
@@ -1916,7 +2466,9 @@ class YidongDrive:
 # 站点配置（18 站，镜像来自 jar 配置）
 # ---------------------------------------------------------------------------
 SITES = [
-    {"id": "玩偶",  "name": "玩偶", "type": "wogg",
+        # ===== 新增：pomo.mom 4K原盘站（Emlog；详情页明文网盘链接，只收网盘不收磁力） =====
+    {"id": "pomo", "name": "pomo", "type": "pomo", "site": ["https://pomo.mom"]},
+{"id": "玩偶",  "name": "玩偶", "type": "wogg",
      "site": ["https://www.wogg.net", "https://wogg.xxooo.cf", "https://woggpan.xxooo.cf"]},
     {"id": "木偶",  "name": "木偶", "type": "webshare",
      "site": ["https://123.666291.xyz", "https://666.666291.xyz",
@@ -2045,6 +2597,87 @@ def _extract_pans(text):
 
 
 # ----- 苹果CMS 模板（webshare / wogg） -----
+# ---------------------------------------------------------------------------
+# pomo.mom（4K原盘免费下载，Emlog 程序）
+# 列表：分类 /{slug}（分页 /{slug}/page/N）、搜索 /?keyword=kw（分页 &page=N）
+# 详情：HTML 明文直出网盘链接（data-url="..."），磁力也在其中——按需求【只收网盘，丢弃磁力】
+# ---------------------------------------------------------------------------
+_POMO_PINNED = {"3684", "4200"}   # 全站置顶推荐（龙餐馆/奥德赛），每个页面都出现，剔除防噪音
+
+
+def _pomo_parse_list(html):
+    """列表页：电影卡片（标题在 img alt 里、海报在 img src 里）→ vod 列表"""
+    vods, seen = [], set()
+    cards = re.split(r'(?=<a href="https?://pomo\.mom/\d+"[^>]*class="block)', html or "")
+    for c in cards[1:]:
+        m = re.search(r'href="https?://pomo\.mom/(\d+)"', c)
+        if not m:
+            continue
+        vid = m.group(1)
+        ma = re.search(r'alt="([^"]{1,100})"', c)
+        mi = re.search(r'<img[^>]+src="(https?://[^"]+)"', c)
+        name = (ma.group(1) if ma else "").strip()
+        if not name or vid in seen or vid in _POMO_PINNED:
+            continue
+        seen.add(vid)
+        vods.append({"vod_id": "https://pomo.mom/%s" % vid, "vod_name": name,
+                     "vod_pic": mi.group(1) if mi else "", "vod_remarks": "4K原盘"})
+    return vods
+
+
+def pomo_category(site, tid, pg, extend):
+    base = site["url"].rstrip("/")
+    slug = str(tid).strip("/")
+    p = int(pg or 1)
+    if not slug or slug == "pomo":
+        url = base + ("/page/%d" % p if p > 1 else "/")
+    else:
+        url = "%s/%s" % (base, slug) + ("/page/%d" % p if p > 1 else "")
+    return _pomo_parse_list(http_get(site["session"], url, timeout=10))
+
+
+def pomo_search(site, key, pg):
+    base = site["url"].rstrip("/")
+    p = int(pg or 1)
+    url = "%s/?keyword=%s" % (base, quote(key)) + ("&page=%d" % p if p > 1 else "")
+    return _pomo_parse_list(http_get(site["session"], url, timeout=10))
+
+
+def pomo_detail(site, url):
+    """详情页 → (pans, title, pic, content)。只收网盘链接（PAN_RES 匹配），磁力天然被过滤"""
+    html = http_get(site["session"], url, timeout=10)
+    title = ""
+    mt = re.search(r"<title>([^<]+)</title>", html or "")
+    if mt:
+        title = re.sub(r"[\s\-–—]*4K原盘免费下载.*$", "", mt.group(1)).strip()
+    pic = ""
+    mp = (re.search(r'<meta[^>]+property="og:image"[^>]+content="([^"]+)"', html or "")
+          or re.search(r'<img[^>]+src="([^"]+)"[^>]*(?:cover|poster)', html or ""))
+    if mp:
+        pic = mp.group(1)
+    content = ""
+    text = re.sub(r"<[^>]+>", "", html or "")
+    mc = re.search(r"剧情简介(.{10,800}?)(?:影视剧照|资源下载)", text, re.S)
+    if mc:
+        content = re.sub(r"\s+", " ", mc.group(1)).strip()
+    pans = {}
+    for m in re.finditer(r'data-url="([^"]+)"', html or ""):
+        u = m.group(1)
+        for kind, rx in PAN_RES:
+            if rx.search(u):
+                pans.setdefault(kind, [])
+                if u not in pans[kind]:
+                    pans[kind].append(u)
+                break
+    # ② 夸克等链接在 JS insertAdjacentHTML 字符串里注入，不在属性里：对整个 HTML 再扫一遍
+    for kind, rx in PAN_RES:
+        for u in rx.findall(html or ""):
+            pans.setdefault(kind, [])
+            if u not in pans[kind]:
+                pans[kind].append(u)
+    return pans, title, pic, content
+
+
 def maccms_categories(site):
     if site["type"] == "wogg":
         return FILTERS_WOGG["cateId"]
@@ -3258,8 +3891,9 @@ class Spider(Spider):
         # 96 线程在两部原盘多轮实测中持续速度高于48；128 没有稳定增益。
         self.accel_on = True
         self.proxy = LocalStreamProxy.instance()
-        self.proxy.thread = 96  # 内部固定最佳实测档位；忽略旧配置中的 accel_thread
+        self.proxy.thread = 96  # 事件循环上同时在途的连接数上限（协程数）；忽略旧配置 accel_thread
         self._play_cache = {}  # UC/夸克链接有效性缓存 {url: (可播, 时间戳, TTL)}
+        self._warm = {}          # 后台续验的搜索结果缓存 {(key,pg): [vod,...]}，重搜同一关键词直接上榜
         self._slow_cache = {}  # 直链"是否被限速"判定缓存 {url: (slow, 时间戳)}
         self._link_cache = {}  # 详情页UC/夸克链接缓存 {real_id: ({kind: [url,...]}, 时间戳)}
         self.sites = {}
@@ -3292,8 +3926,10 @@ class Spider(Spider):
         site["_dead_until"] = time.time() + secs
 
     def _uc_playable(self, url):
-        """强检测：分享未过期 + 能匿名展开出视频 + 匿名直链可取 + CDN 头探测可连。
-        可播缓存 6h；不可播只缓存 10 分钟（防网络抖动误杀后长期消失）"""
+        """UC 匿名链路强检测（完整四级，宁可慢不可漏）：
+        ① sharepage/token 分享没过期 ② sharepage/detail 能展开出视频文件
+        ③ file/download 匿名能取到直链 ④ 直链 CDN 可连（Range 头探测，带 Referer）
+        可播缓存 6h；不可播只缓存 10 分钟（防网络抖动误杀）"""
         ent = self._play_cache.get(url)
         if ent and time.time() - ent[1] < (ent[2] if len(ent) > 2 else 6 * 3600):
             return ent[0]
@@ -3303,7 +3939,8 @@ class Spider(Spider):
             if items:
                 it = items[0]
                 dl = self.uc.download_url_anon(it["pwd_id"], it["fid"], it["share_fid_token"])
-                ok = bool(dl) and self.uc.stream_alive(dl)
+                if dl:
+                    ok = self.uc.stream_alive(dl)
         except Exception:
             ok = False
         self._play_cache[url] = (ok, time.time(), 6 * 3600 if ok else 600)
@@ -3452,10 +4089,12 @@ class Spider(Spider):
         """只留带 UC 链接的条目；check_play 时进一步验证分享未过期能播"""
         return self._verify_pan(site, vods, check_play=check_play, kinds=("UC",))
 
-    def _verify_mixed(self, vods, check_play=True, timeout=VERIFY_TIMEOUT, workers=16):
+    def _verify_mixed(self, vods, check_play=True, timeout=VERIFY_TIMEOUT, workers=16, enough=0):
         """跨站统一验 UC（vods 需带 _sid0 标记站源）。
         旧做法是每个站各自起一个线程池顺序验，慢站会把整轮拖满；
-        这里全候选共享一个池 + 全局时限，as_completed 先验完先出，超时直接收尾"""
+        这里全候选共享一个池 + 全局时限，as_completed 先验完先出，超时直接收尾。
+        ★ enough>0（搜索用）：收够 enough 条立即 cancel 剩余 future 返回——
+          搜索只要第一屏结果，慢站慢链不再陪跑满全局时限"""
         out = []
         # ★ 聚合模式：五个免登引擎全测（UC/夸克/小飞机/蓝奏/移动云盘）；
         #   任一能播即保留（"或"语义）
@@ -3465,25 +4104,7 @@ class Spider(Spider):
         # 双模式时限同步放大，避免验不完被整体超时砍掉、结果偏少
         timeout = timeout * max(1, len(kinds))
         def work(v):
-            site = self.sites.get(v.get("_sid0", ""))
-            if not site:
-                return None
-            try:
-                all_links = self._vod_pan_links(site, v["vod_id"])
-                links = []
-                for k in kinds:
-                    links += all_links.get(k) or []
-                if not links:
-                    return None
-                if not check_play:
-                    return v
-                for k in kinds:
-                    for u in (all_links.get(k) or [])[:2]:
-                        if self._playable(u, k):
-                            return v
-                return None
-            except Exception:
-                return None
+            return self._verify_one(v, kinds, check_play)
         ex = ThreadPoolExecutor(max_workers=workers)
         try:
             futs = [ex.submit(work, v) for v in vods]
@@ -3494,11 +4115,37 @@ class Spider(Spider):
                         out.append(r)
                 except Exception:
                     pass
+                if enough and len(out) >= enough:      # ★ 收够即走
+                    break
+            for f in futs:                              # 没收完的别再白跑
+                f.cancel()
         except Exception:
             pass  # as_completed 超时抛 TimeoutError，已验出的照出
         finally:
             ex.shutdown(wait=False)
         return out
+
+    def _verify_one(self, v, kinds, check_play=True):
+        """单条候选强检测（_verify_mixed 的工作单元，管线搜索也复用）"""
+        site = self.sites.get(v.get("_sid0", ""))
+        if not site:
+            return None
+        try:
+            all_links = self._vod_pan_links(site, v["vod_id"])
+            links = []
+            for k in kinds:
+                links += all_links.get(k) or []
+            if not links:
+                return None
+            if not check_play:
+                return v
+            for k in kinds:
+                for u in (all_links.get(k) or [])[:2]:
+                    if self._playable(u, k):
+                        return v
+            return None
+        except Exception:
+            return None
 
     def isVideoFormat(self, url):
         return url.lower().endswith(VIDEO_EXT)
@@ -3657,6 +4304,8 @@ class Spider(Spider):
                 vods = gardenmix_category(site, tid, pg, extend or {})
             elif t == "bbs":
                 vods = bbs_category(site, tid, pg, extend or {})
+            elif t == "pomo":
+                vods = pomo_category(site, tid, pg, extend or {})
             else:
                 vods = []
         except Exception:
@@ -3709,6 +4358,8 @@ class Spider(Spider):
             return dmhy_search(site, key, pg)
         if t == "bbs":
             return bbs_search(site, key, pg)
+        if t == "pomo":
+            return pomo_search(site, key, pg)
         return []
 
     @staticmethod
@@ -3725,28 +4376,103 @@ class Spider(Spider):
 
     def searchContent(self, key, quick, pg="1"):
         if self.pan_only:
-            # UC专站搜索：全部站点都搜，候选统一过 UC 强检测（检测本身不变），结果不去重。
-            # 先并行只取候选，再共享线程池限时验播：慢站不再把整轮拖满还被整体丢弃
+            # UC专站搜索：边搜边验管线——搜索线程产出候选直接进队列，
+            # 验播线程池立刻开验，不预设结果上限：全部验完/搜完才返回，全局死线(20s)兜底。
+            # 旧两段式：取候选10s + 验播10s 串行叠加 ≈ 20s；管线后搜索/验播重叠，且验播缓存(6h)让重搜秒出
+            kinds = tuple(sorted(self.mode_pans)) if self.mode_pans else (
+                "UC", "夸克", "小飞机", "蓝奏", "移动云盘")
+            warm_key = (str(key), str(pg))
+            pre = self._warm.pop(warm_key, [])
+            # 兜底死线 20s：一次把能验的全验完再返回；没验完的仍转后台续验（_warm），重搜同关键词全量上榜且 3s 快速补新。
+            # 有后台续验的存货时只快速补新，3s 即可
+            deadline = time.time() + (3 if pre else 20)
+            cand_q = _queue.Queue()
+            stop = threading.Event()
+            ok, ok_lock = [], threading.Lock()
+
             def fetch(site):
-                if self._site_dead(site):
-                    return []
+                if stop.is_set() or self._site_dead(site):
+                    return
                 _ensure_url(site)
+                if stop.is_set():
+                    return
                 try:
                     vods = self._site_search(site, key, pg)
                 except Exception:
                     self._mark_dead(site)
-                    vods = []
+                    return
                 for v in vods[:12]:
                     v["_sid0"] = site["id"]
-                return vods[:12]
-            cands = self._run_parallel(list(self.sites.values()), fetch, self.SEARCH_TIMEOUT)
-            ok = self._verify_mixed(cands, check_play=True, timeout=self.VERIFY_TIMEOUT)  # 强检测：只留真能播的
-            for v in ok:
+                    cand_q.put(v)
+
+            def verify():
+                while not stop.is_set():
+                    try:
+                        v = cand_q.get(timeout=0.3)
+                    except _queue.Empty:
+                        continue
+                    try:
+                        r = self._verify_one(v, kinds, check_play=True)
+                    except Exception:
+                        r = None
+                    if r is not None:
+                        with ok_lock:
+                            ok.append(r)
+
+            def _post(v):
+                """统一后处理：站名前缀 vod_id + 剧名编码 + 备注"""
                 sid = v.pop("_sid0", "")
                 v["vod_id"] = f"{sid}@{v['vod_id']}"
                 self._tag_title(v)
                 v["vod_remarks"] = f"{sid} | {v.get('vod_remarks', '')}".strip(" |")
-            return {"list": ok}
+                return v
+
+            sex = ThreadPoolExecutor(max_workers=max(1, len(self.sites)))
+            vex = ThreadPoolExecutor(max_workers=32)
+            futs = [sex.submit(fetch, s) for s in self.sites.values()]
+            vfuts = [vex.submit(verify) for _ in range(32)]
+            while time.time() < deadline:
+                if all(f.done() for f in futs) and cand_q.empty():
+                    break                       # 全部搜完+验完
+                time.sleep(0.2)
+            finished = all(f.done() for f in futs) and cand_q.empty()
+            stop.set()
+            sex.shutdown(wait=False)
+            vex.shutdown(wait=False)
+            res = pre + [_post(v) for v in ok]
+            # ★ 接着验接着搜：时限到了没验完的候选，后台继续验完存 _warm，
+            #   同一关键词再搜时全量上榜（配合 6h 验播缓存，重搜基本秒出）
+            if not finished:
+                snap = len(ok)
+                def _harvest():
+                    for f in futs:
+                        try:
+                            f.result()
+                        except Exception:
+                            pass
+                    rest = []
+                    while True:                 # 收走队列里还没验的
+                        try:
+                            rest.append(cand_q.get(timeout=0.5))
+                        except _queue.Empty:
+                            break
+                    time.sleep(0.5)             # 等 verify 线程把最后几条写入 ok
+                    extra = ok[snap:]
+                    if rest:
+                        with ThreadPoolExecutor(max_workers=16) as ex2:
+                            f2 = [ex2.submit(self._verify_one, v, kinds, True) for v in rest]
+                            for f in as_completed(f2):
+                                try:
+                                    r = f.result()
+                                    if r is not None:
+                                        extra.append(r)
+                                except Exception:
+                                    pass
+                    extra = [_post(v) for v in extra]
+                    if extra:
+                        self._warm[warm_key] = extra
+                threading.Thread(target=_harvest, daemon=True).start()
+            return {"list": res}
         def do(site):
             if self._site_dead(site):
                 return []
@@ -3876,6 +4602,8 @@ class Spider(Spider):
                         pans[name] = [real_id]
                 # 剧名：①vod_id 里的 _t 编码（历史/收藏回放）②搜索缓存；都 miss 交给 _build_vod 文件名兜底
                 title, pic, content = tagged or _LINK_TITLES.get(real_id, ""), "", ""
+            elif t == "pomo":
+                pans, title, pic, content = pomo_detail(site, real_id)
             else:  # bbs / zhinan / shuangxing：详情页通用正则
                 pans, raw_html = page_detail_pans(site, real_id)
                 title, pic, content = "", "", ""
@@ -4219,6 +4947,49 @@ class Spider(Spider):
         except Exception:
             return direct
 
+    def _yd_relay_play(self, rst, fid, link_id):
+        """移动云盘 HLS 接本地并行中继：列表+分片本地并行预取，播放器只拉本地。
+        ★ 首段实测取不到字节就不切（回裸链），不把坏中继交给播放器。
+        ★ 上游签名链过期由 refresh 重取一次（移动的 ecc sign 会失效）。"""
+        try:
+            u = (rst or {}).get("url") or ""
+            if not u or ".m3u8" not in u:
+                return rst
+            if not getattr(self, "accel_on", True):
+                return rst
+            hd = dict((rst or {}).get("header") or {})
+            try:
+                txt = self.proxy._hls_get(u, hd, 15)
+            except Exception:
+                return rst
+            if txt[:7] != b"#EXTM3U":
+                return rst
+            segs, _c, _t = self.proxy._hls_parse(
+                txt.decode("utf-8", "replace"), u)
+            if not segs:
+                return rst
+            try:
+                probe = self.proxy._hls_get(segs[0]["url"], hd, 15)
+            except Exception:
+                probe = b""
+            if not probe:
+                return rst
+
+            def _refresh():
+                try:
+                    r2 = self.yd.play(fid, link_id)
+                    return {"url": (r2 or {}).get("url") or "",
+                            "headers": dict((r2 or {}).get("header") or {})}
+                except Exception:
+                    return "", {}
+            sid = self.proxy.register_hls(u, hd, refresh=_refresh)
+            if not sid:
+                return rst
+            return {"parse": 0, "url": "%s/h/%s" % (self.proxy.base_url(), sid),
+                    "header": {}}
+        except Exception:
+            return rst
+
     @staticmethod
     def _with_iso_format(result, file_name=""):
         """与 JAR 的夸克/UC 规则一致：ISO 原盘必须显式声明 video/x-iso。
@@ -4283,7 +5054,9 @@ class Spider(Spider):
                     items = self.yd.list_videos(play_id, limit=1)
                     if items:
                         it = items[0]
-                        rst = self.yd.play(it["fid"], it["link_id"])
+                        rst = self._yd_relay_play(
+                            self.yd.play(it["fid"], it["link_id"]),
+                            it["fid"], it["link_id"])
                         return self._with_iso_format(rst, it.get("file_name"))
                 except Exception:
                     pass
@@ -4334,7 +5107,8 @@ class Spider(Spider):
                 head, link_id = play_id[2:].rsplit("+", 1)
                 file_name = head.split("__", 1)[0] if "__" in head else ""
                 fid = head.split("__", 1)[-1] if "__" in head else head
-                rst = self.yd.play(fid, link_id)
+                rst = self._yd_relay_play(self.yd.play(fid, link_id),
+                                           fid, link_id)
                 if rst.get("url"):
                     return self._with_iso_format(rst, file_name)
                 return {"parse": 0, "msg": "移动云盘线路获取失败，请重试或换集"}
